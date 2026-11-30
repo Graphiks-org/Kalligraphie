@@ -405,8 +405,10 @@ internal object Type2CharstringInterpreter {
         private fun hflex() {
             if (stack.size != 7) fail("CFF hflex expects seven operands.")
             val dy2 = stack[2]
-            curveBy(stack[0], 0.0, stack[1], dy2, stack[3], 0.0)
-            curveBy(stack[4], 0.0, stack[5], -dy2, stack[6], 0.0)
+            // The points are (dx1, 0), (dx2, dy2), (dx3, -dy2), (dx4, 0), (dx5, 0), (dx6, 0): the first
+            // curve returns to the starting ordinate.
+            curveBy(stack[0], 0.0, stack[1], dy2, stack[3], -dy2)
+            curveBy(stack[4], 0.0, stack[5], 0.0, stack[6], 0.0)
             stack.clear()
         }
 
@@ -432,10 +434,12 @@ internal object Type2CharstringInterpreter {
             val dx = stack[0] + stack[2] + stack[4] + stack[6] + stack[8]
             val dy = stack[1] + stack[3] + stack[5] + stack[7] + stack[9]
             curveBy(stack[0], stack[1], stack[2], stack[3], stack[4], stack[5])
+            // The eleventh operand is the last delta of the axis whose sum is strictly larger; the
+            // other coordinate returns to the start of the flex. Equal sums select the vertical axis.
             if (abs(dx) > abs(dy)) {
-                curveBy(stack[6], stack[7], stack[8], stack[9], -dx, stack[10])
-            } else {
                 curveBy(stack[6], stack[7], stack[8], stack[9], stack[10], -dy)
+            } else {
+                curveBy(stack[6], stack[7], stack[8], stack[9], -dx, stack[10])
             }
             stack.clear()
         }
