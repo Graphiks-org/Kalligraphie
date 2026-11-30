@@ -198,10 +198,155 @@ class Type2CharstringTest {
         assertIs<FontError.InvalidFontData>(assertIs<FontOperationResult.Failure>(result).error)
     }
 
+    @Test
+    fun flex1AppliesTheLastDeltaToXWhenTheHorizontalSumIsLarger() {
+        // dx1..dx5 = 10 (sum 50), dy1..dy5 = 1 (sum 5), last delta 7: it is dx6, and y returns to
+        // the start of the flex.
+        val outline = success(
+            interpret(
+                byteArrayOf(
+                    t2(100), t2(100), 21,
+                    t2(10), t2(1), t2(10), t2(1), t2(10), t2(1), t2(10), t2(1), t2(10), t2(1), t2(7),
+                    12, 37,
+                    14,
+                ),
+            ),
+        )
+
+        assertEquals(
+            listOf(
+                GlyphOutlineCommand.MoveTo(100.0, 100.0),
+                GlyphOutlineCommand.CubicTo(110.0, 101.0, 120.0, 102.0, 130.0, 103.0),
+                GlyphOutlineCommand.CubicTo(140.0, 104.0, 150.0, 105.0, 157.0, 100.0),
+                GlyphOutlineCommand.Close,
+            ),
+            outline.contours.single().commands,
+        )
+    }
+
+    @Test
+    fun flex1AppliesTheLastDeltaToYWhenTheVerticalSumIsLarger() {
+        // dx1..dx5 = 1 (sum 5), dy1..dy5 = 10 (sum 50), last delta 7: it is dy6, and x returns to
+        // the start of the flex.
+        val outline = success(
+            interpret(
+                byteArrayOf(
+                    t2(100), t2(100), 21,
+                    t2(1), t2(10), t2(1), t2(10), t2(1), t2(10), t2(1), t2(10), t2(1), t2(10), t2(7),
+                    12, 37,
+                    14,
+                ),
+            ),
+        )
+
+        assertEquals(
+            listOf(
+                GlyphOutlineCommand.MoveTo(100.0, 100.0),
+                GlyphOutlineCommand.CubicTo(101.0, 110.0, 102.0, 120.0, 103.0, 130.0),
+                GlyphOutlineCommand.CubicTo(104.0, 140.0, 105.0, 150.0, 100.0, 157.0),
+                GlyphOutlineCommand.Close,
+            ),
+            outline.contours.single().commands,
+        )
+    }
+
+    @Test
+    fun flex1TreatsEqualSumsAsVertical() {
+        // dx1..dx5 = dy1..dy5 = 10 (sums equal): only the strictly larger horizontal sum selects x.
+        val outline = success(
+            interpret(
+                byteArrayOf(
+                    t2(100), t2(100), 21,
+                    t2(10), t2(10), t2(10), t2(10), t2(10), t2(10), t2(10), t2(10), t2(10), t2(10), t2(7),
+                    12, 37,
+                    14,
+                ),
+            ),
+        )
+
+        assertEquals(GlyphOutlineCommand.CubicTo(140.0, 140.0, 150.0, 150.0, 100.0, 157.0), outline.contours.single().commands[2])
+    }
+
+    @Test
+    fun flexEmitsTwoCurvesAndIgnoresTheFlexDepth() {
+        // dx1 dy1 … dx6 dy6, then the single operand that packs the flex depth and the tie breakpoint:
+        // no geometry.
+        val outline = success(
+            interpret(
+                byteArrayOf(
+                    t2(100), t2(100), 21,
+                    t2(10), t2(0), t2(10), t2(0), t2(10), t2(0),
+                    t2(10), t2(0), t2(10), t2(0), t2(10), t2(0),
+                    t2(50),
+                    12, 35,
+                    14,
+                ),
+            ),
+        )
+
+        assertEquals(
+            listOf(
+                GlyphOutlineCommand.CubicTo(110.0, 100.0, 120.0, 100.0, 130.0, 100.0),
+                GlyphOutlineCommand.CubicTo(140.0, 100.0, 150.0, 100.0, 160.0, 100.0),
+            ),
+            outline.contours.single().commands.drop(1).dropLast(1),
+        )
+    }
+
+    @Test
+    fun hflexReturnsToTheStartingOrdinateAfterTheFirstCurve() {
+        // dx1 dx2 dy2 dx3 dx4 dx5 dx6: the points are (dx1, 0), (dx2, dy2), (dx3, -dy2),
+        // (dx4, 0), (dx5, 0), (dx6, 0).
+        val outline = success(
+            interpret(
+                byteArrayOf(
+                    t2(100), t2(100), 21,
+                    t2(10), t2(10), t2(5), t2(10), t2(10), t2(10), t2(10),
+                    12, 34,
+                    14,
+                ),
+            ),
+        )
+
+        assertEquals(
+            listOf(
+                GlyphOutlineCommand.CubicTo(110.0, 100.0, 120.0, 105.0, 130.0, 100.0),
+                GlyphOutlineCommand.CubicTo(140.0, 100.0, 150.0, 100.0, 160.0, 100.0),
+            ),
+            outline.contours.single().commands.drop(1).dropLast(1),
+        )
+    }
+
+    @Test
+    fun hflex1ClosesOnTheStartOrdinate() {
+        // dx1 dy1 dx2 dy2 dx3 dx4 dx5 dy5 dx6: the last dy cancels dy1 + dy2 + dy5.
+        val outline = success(
+            interpret(
+                byteArrayOf(
+                    t2(100), t2(100), 21,
+                    t2(10), t2(1), t2(10), t2(2), t2(10), t2(10), t2(10), t2(3), t2(10),
+                    12, 36,
+                    14,
+                ),
+            ),
+        )
+
+        assertEquals(
+            listOf(
+                GlyphOutlineCommand.CubicTo(110.0, 101.0, 120.0, 103.0, 130.0, 103.0),
+                GlyphOutlineCommand.CubicTo(140.0, 103.0, 150.0, 106.0, 160.0, 100.0),
+            ),
+            outline.contours.single().commands.drop(1).dropLast(1),
+        )
+    }
+
     private fun singleRegionOnlyAtVsIndexOne(): CffVariationSource = object : CffVariationSource {
         override fun regionCount(vsIndex: Int): Int = if (vsIndex == 1) 1 else 0
         override fun scalars(vsIndex: Int): DoubleArray = if (vsIndex == 1) doubleArrayOf(1.0) else DoubleArray(0)
     }
+
+    /** Type 2 integer operand for a value in -107..107. */
+    private fun t2(value: Int): Byte = (value + 139).toByte()
 
     private fun interpret(
         bytes: ByteArray,
