@@ -22,6 +22,14 @@ import org.graphiks.kalligraphie.font.sfnt.readUInt32
  * All methods are read-only with respect to the supplied bytes. Malformed
  * tables and invalid scalar values are returned as typed failures; no partial
  * glyph mapping is published.
+ *
+ * Subtables are selected by platform encoding: the Unicode encodings first
+ * (platform 3 / encoding 10 or 1, platform 0). A face that publishes none of
+ * them falls back to its Microsoft Symbol record (platform 3 / encoding 0),
+ * the cmap of symbol fonts: its mappings live in the Unicode private use
+ * area U+F000–U+F0FF, and a Latin-1 character U+0000–U+00FF is also looked
+ * up at U+F0xx — the convention of the OpenType specification ("Non-Standard
+ * (Symbol) Fonts") and of HarfBuzz.
  */
 internal object CmapReader {
     /**
@@ -96,12 +104,20 @@ internal object CmapReader {
         }
 
         return when (mapping) {
-            is FontOperationResult.Success -> FontOperationResult.Success(UnicodeCmapLookup(mapping.value, variationMapping))
+            is FontOperationResult.Success ->
+                FontOperationResult.Success(UnicodeCmapLookup(mapping.value, variationMapping, subtable.symbolFallback))
             is FontOperationResult.Failure -> mapping
             is FontOperationResult.Cancelled -> mapping
         }
     }
 
+    /**
+     * Selects the encoding record to resolve through, once for a face.
+     *
+     * Unicode encodings win over each other by [subtablePriority]; the
+     * Microsoft Symbol record comes last, so that it only serves faces that
+     * publish no Unicode mapping at all.
+     */
     private fun selectUnicodeSubtable(cmapTable: ByteArray): FontOperationResult<SelectedSubtable> {
         val version = readUInt16(cmapTable, 0)?.toInt()
             ?: return failure(FontError.InvalidFontData("cmap header is truncated.", CMAP_LOCATION))
@@ -157,7 +173,13 @@ internal object CmapReader {
                     is FontOperationResult.Failure -> return result
                     is FontOperationResult.Cancelled -> return result
                 }
-                val candidate = SelectedSubtable(priority, subtableOffset, format, subtable)
+                val candidate = SelectedSubtable(
+                    priority,
+                    subtableOffset,
+                    format,
+                    subtable,
+                    symbolFallback = platformId == 3 && encodingId == 0,
+                )
                 if (best == null || candidate < best) {
                     best = candidate
                 }
@@ -212,7 +234,7 @@ internal object CmapReader {
                         is FontOperationResult.Failure -> return result
                         is FontOperationResult.Cancelled -> return result
                     }
-                    val candidate = SelectedSubtable(0, subtableOffset, format, bytes)
+                    val candidate = SelectedSubtable(0, subtableOffset, format, bytes, symbolFallback = false)
                     if (selected == null || candidate.offset < selected.offset) selected = candidate
                 }
             }
@@ -227,13 +249,14 @@ internal object CmapReader {
             platformId == 0 && format == 12 -> 1
             platformId == 3 && encodingId == 1 && format == 4 -> 2
             platformId == 0 && format == 4 -> 3
+            platformId == 3 && encodingId == 0 && format == 4 -> 4
             else -> null
         }
 
     private fun isRelevantUnicodeRecord(platformId: Int, encodingId: Int): Boolean =
         when (platformId) {
             0 -> true
-            3 -> encodingId == 1 || encodingId == 10
+            3 -> encodingId == 0 || encodingId == 1 || encodingId == 10
             else -> false
         }
 
@@ -557,6 +580,8 @@ internal object CmapReader {
         val offset: Long,
         val format: Int,
         val bytes: ByteArray,
+        /** True for the Microsoft Symbol record: Latin-1 characters are also looked up at U+F0xx. */
+        val symbolFallback: Boolean,
     ) : Comparable<SelectedSubtable> {
         override fun compareTo(other: SelectedSubtable): Int =
             compareValuesBy(this, other, SelectedSubtable::priority, SelectedSubtable::offset)
@@ -573,13 +598,14 @@ internal object CmapReader {
 internal class UnicodeCmapLookup internal constructor(
     private val mapping: CmapMapping,
     private val variationMapping: VariationCmapMapping?,
+    private val symbolFallback: Boolean = false,
 ) {
     /** Resolves one Unicode scalar value without rescanning or revalidating the `cmap` table. */
     internal fun resolveGlyphId(codePoint: Int): FontOperationResult<GlyphLookupResult> {
         if (!codePoint.isUnicodeScalar()) {
             return failure(FontError.InvalidFontData("Code point is outside the Unicode scalar range.", CMAP_LOCATION))
         }
-        val glyphId = mapping.glyphIdFor(codePoint)
+        val glyphId = baseGlyphIdFor(codePoint)
         return if (glyphId == 0) {
             FontOperationResult.Success(
                 GlyphLookupResult(GlyphId(0)),
@@ -595,7 +621,7 @@ internal class UnicodeCmapLookup internal constructor(
         if (!codePoint.isUnicodeScalar() || !variationSelector.isVariationSelector()) {
             return failure(FontError.InvalidFontData("Unicode variation sequence contains an invalid scalar.", CMAP_LOCATION))
         }
-        val glyphId = variationMapping?.glyphIdFor(codePoint, variationSelector, mapping.glyphIdFor(codePoint)) ?: 0
+        val glyphId = variationMapping?.glyphIdFor(codePoint, variationSelector, baseGlyphIdFor(codePoint)) ?: 0
         return if (glyphId == 0) {
             FontOperationResult.Success(
                 GlyphLookupResult(GlyphId(0)),
@@ -604,6 +630,17 @@ internal class UnicodeCmapLookup internal constructor(
         } else {
             FontOperationResult.Success(GlyphLookupResult(GlyphId(glyphId)))
         }
+    }
+
+    /**
+     * Glyph of [codePoint] in the selected mapping. On a Microsoft Symbol mapping, a Latin-1
+     * character (U+0000–U+00FF) that the mapping does not hold is looked up once more at
+     * U+F0xx, where symbol fonts publish it.
+     */
+    private fun baseGlyphIdFor(codePoint: Int): Int {
+        val glyphId = mapping.glyphIdFor(codePoint)
+        if (glyphId != 0 || !symbolFallback || codePoint > SYMBOL_FALLBACK_LAST_CODE_POINT) return glyphId
+        return mapping.glyphIdFor(codePoint + SYMBOL_PRIVATE_USE_OFFSET)
     }
 }
 
@@ -731,6 +768,8 @@ internal data class GlyphLookupResult(
 private val CMAP_LOCATION: FontDiagnosticLocation = FontDiagnosticLocation.Table("cmap")
 
 private const val MAX_GLYPH_ID_EXCLUSIVE = 0x10000
+private const val SYMBOL_PRIVATE_USE_OFFSET = 0xF000
+private const val SYMBOL_FALLBACK_LAST_CODE_POINT = 0xFF
 private const val FORMAT_14_HEADER_BYTES = 10L
 private const val FORMAT_14_SELECTOR_RECORD_BYTES = 11L
 private const val FORMAT_14_DEFAULT_RANGE_BYTES = 4L

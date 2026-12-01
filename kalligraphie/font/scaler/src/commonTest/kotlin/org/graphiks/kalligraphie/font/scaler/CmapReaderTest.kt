@@ -69,6 +69,81 @@ class CmapReaderTest {
     }
 
     @Test
+    fun selectsMicrosoftSymbolSubtableWhenNoUnicodeSubtableExists() {
+        // SpiderSymbol.ttf publishes no Unicode encoding record: only a Microsoft
+        // Symbol record (3, 0) in format 4, which maps U+F021 to glyph 3.
+        val result = CmapReader.resolveGlyphId(
+            cmapTable = cmapTable(
+                format4Subtable(delta = 3 - 0xF021, platformId = 3, encodingId = 0, startCode = 0xF021, endCode = 0xF021),
+            ),
+            codePoint = 0xF021,
+            numGlyphs = 4,
+        )
+
+        val success = assertIs<FontOperationResult.Success<GlyphLookupResult>>(result)
+        assertEquals(3, success.value.glyphId.value)
+        assertTrue(success.diagnostics.isEmpty())
+    }
+
+    @Test
+    fun microsoftSymbolSubtableMapsLatinOneCodesThroughThePrivateUseRange() {
+        // Convention of symbol fonts: a character of U+0000–U+00FF is also looked up at
+        // U+F0xx — the native rasteriser renders glyph 3 for "!" as it does for U+F021.
+        val table = cmapTable(
+            format4Subtable(delta = 3 - 0xF021, platformId = 3, encodingId = 0, startCode = 0xF021, endCode = 0xF021),
+        )
+
+        val success = assertIs<FontOperationResult.Success<GlyphLookupResult>>(
+            CmapReader.resolveGlyphId(table, codePoint = 0x21, numGlyphs = 4),
+        )
+
+        assertEquals(3, success.value.glyphId.value)
+        assertTrue(success.diagnostics.isEmpty())
+    }
+
+    @Test
+    fun microsoftSymbolFallbackStopsAtThePrivateUseRange() {
+        // U+0121 lies outside U+0000–U+00FF: no fallback, missing glyph.
+        val table = cmapTable(
+            format4Subtable(delta = 3 - 0xF121, platformId = 3, encodingId = 0, startCode = 0xF121, endCode = 0xF121),
+        )
+
+        val success = assertIs<FontOperationResult.Success<GlyphLookupResult>>(
+            CmapReader.resolveGlyphId(table, codePoint = 0x121, numGlyphs = 4),
+        )
+
+        assertEquals(0, success.value.glyphId.value)
+        assertEquals("font.cmap.glyph-not-found", success.diagnostics.single().code)
+    }
+
+    @Test
+    fun prefersUnicodeSubtableOverMicrosoftSymbolSubtable() {
+        val result = CmapReader.resolveGlyphId(
+            cmapTable = cmapTable(
+                format4Subtable(delta = 3 - 0xF041, platformId = 3, encodingId = 0, startCode = 0xF041, endCode = 0xF041),
+                format4Subtable(delta = 2 - 0x41),
+            ),
+            codePoint = 0x41,
+            numGlyphs = 4,
+        )
+
+        val success = assertIs<FontOperationResult.Success<GlyphLookupResult>>(result)
+        assertEquals(2, success.value.glyphId.value)
+    }
+
+    @Test
+    fun unicodeSubtableNeverUsesTheSymbolFallback() {
+        // The U+F0xx fallback exists only for the Microsoft Symbol record.
+        val table = cmapTable(format4Subtable(delta = 3 - 0xF041, startCode = 0xF041, endCode = 0xF041))
+
+        val success = assertIs<FontOperationResult.Success<GlyphLookupResult>>(
+            CmapReader.resolveGlyphId(table, codePoint = 0x41, numGlyphs = 4),
+        )
+
+        assertEquals(0, success.value.glyphId.value)
+    }
+
+    @Test
     fun resolvesFormat4GlyphUsingDeltaSegment() {
         val result = CmapReader.resolveGlyphId(cmapTable = cmapTable(format4Subtable(delta = -29)), codePoint = 0x41)
 
@@ -253,7 +328,13 @@ private fun cmapTable(vararg subtables: CmapSubtable): ByteArray {
     return bytes
 }
 
-private fun format4Subtable(delta: Int, platformId: Int = 3, encodingId: Int = 1): CmapSubtable {
+private fun format4Subtable(
+    delta: Int,
+    platformId: Int = 3,
+    encodingId: Int = 1,
+    startCode: Int = 0x41,
+    endCode: Int = 0x41,
+): CmapSubtable {
     val segCount = 2
     val length = 16 + segCount * 8
     val bytes = ByteArray(length)
@@ -264,10 +345,10 @@ private fun format4Subtable(delta: Int, platformId: Int = 3, encodingId: Int = 1
     bytes.writeUInt16(8, 0)
     bytes.writeUInt16(10, 0)
     bytes.writeUInt16(12, 0)
-    bytes.writeUInt16(14, 0x0041)
+    bytes.writeUInt16(14, endCode)
     bytes.writeUInt16(16, 0xFFFF)
     bytes.writeUInt16(18, 0)
-    bytes.writeUInt16(20, 0x0041)
+    bytes.writeUInt16(20, startCode)
     bytes.writeUInt16(22, 0xFFFF)
     bytes.writeInt16(24, delta)
     bytes.writeInt16(26, 1)
