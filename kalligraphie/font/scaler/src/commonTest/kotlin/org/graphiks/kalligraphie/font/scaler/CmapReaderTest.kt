@@ -70,8 +70,8 @@ class CmapReaderTest {
 
     @Test
     fun selectsMicrosoftSymbolSubtableWhenNoUnicodeSubtableExists() {
-        // SpiderSymbol.ttf ne publie aucun enregistrement Unicode : seulement un enregistrement
-        // MS Symbol (3, 0) en format 4, qui mappe U+F021 au glyphe 3.
+        // SpiderSymbol.ttf publishes no Unicode encoding record: only a Microsoft
+        // Symbol record (3, 0) in format 4, which maps U+F021 to glyph 3.
         val result = CmapReader.resolveGlyphId(
             cmapTable = cmapTable(
                 format4Subtable(delta = 3 - 0xF021, platformId = 3, encodingId = 0, startCode = 0xF021, endCode = 0xF021),
@@ -87,8 +87,8 @@ class CmapReaderTest {
 
     @Test
     fun microsoftSymbolSubtableMapsLatinOneCodesThroughThePrivateUseRange() {
-        // Convention des fontes à symboles : un caractère de U+0000–U+00FF est aussi cherché à
-        // U+F0xx — le natif rend le glyphe 3 pour « ! » comme pour U+F021.
+        // Convention of symbol fonts: a character of U+0000–U+00FF is also looked up at
+        // U+F0xx — the native rasteriser renders glyph 3 for "!" as it does for U+F021.
         val table = cmapTable(
             format4Subtable(delta = 3 - 0xF021, platformId = 3, encodingId = 0, startCode = 0xF021, endCode = 0xF021),
         )
@@ -103,7 +103,7 @@ class CmapReaderTest {
 
     @Test
     fun microsoftSymbolFallbackStopsAtThePrivateUseRange() {
-        // U+0121 est hors de U+0000–U+00FF : pas de repli, glyphe manquant.
+        // U+0121 lies outside U+0000–U+00FF: no fallback, missing glyph.
         val table = cmapTable(
             format4Subtable(delta = 3 - 0xF121, platformId = 3, encodingId = 0, startCode = 0xF121, endCode = 0xF121),
         )
@@ -133,7 +133,7 @@ class CmapReaderTest {
 
     @Test
     fun unicodeSubtableNeverUsesTheSymbolFallback() {
-        // Le repli à U+F0xx n'existe que pour l'enregistrement MS Symbol.
+        // The U+F0xx fallback exists only for the Microsoft Symbol record.
         val table = cmapTable(format4Subtable(delta = 3 - 0xF041, startCode = 0xF041, endCode = 0xF041))
 
         val success = assertIs<FontOperationResult.Success<GlyphLookupResult>>(
