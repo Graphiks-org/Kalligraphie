@@ -447,6 +447,192 @@ class GlyfReaderTest {
     }
 
     @Test
+    fun readsCompositeWhoseComponentCarriesTheReservedFlag0x0010() {
+        val child = simpleGlyphWithFalseHeaderBounds()
+        fun font(componentFlags: Int): ParsedFont {
+            val parent = compositeGlyphWithOffsetFlags(componentGlyphId = 1, offsetFlags = componentFlags)
+            val glyf = parent + child
+            return parseFont(
+                minimalTrueTypeFont(
+                    glyphCount = 2,
+                    tables = mapOf(
+                        "loca" to locaFormat0(0, parent.size, glyf.size),
+                        "glyf" to glyf,
+                    ),
+                ),
+            )
+        }
+
+        val withBit = font(0x0010)
+        val withoutBit = font(0x0000)
+        val result = GlyfReader.readGlyphOutline(withBit.bytes, withBit.font, GlyphId(0), outlineProfile())
+        val reference =
+            GlyfReader.readGlyphOutline(withoutBit.bytes, withoutBit.font, GlyphId(0), outlineProfile())
+
+        val outline = assertIs<FontOperationResult.Success<ScalerGlyphOutline>>(result).value
+        assertEquals(DesignBounds(10, 15, 50, 40), outline.bounds)
+        assertEquals(3, outline.pointCount)
+        // Hand-derived from the child glyph: its third command lands on (50, 15).
+        assertEquals(GlyphOutlineCommand.LineTo(50.0, 15.0), outline.contours.single().commands[2])
+        // The reserved bit changes nothing: same contours as the component without it.
+        assertEquals(
+            assertIs<FontOperationResult.Success<ScalerGlyphOutline>>(reference).value.contours,
+            outline.contours,
+        )
+    }
+
+    @Test
+    fun resolvesHorizontalMetricsOfAnArialStyleComposite() {
+        val parent = arialStyleCompositeGlyph()
+        val child = simpleGlyphWithFalseHeaderBounds()
+        val glyf = parent + child
+        val parsed = parseFont(
+            minimalTrueTypeFont(
+                glyphCount = 2,
+                tables = mapOf(
+                    "loca" to locaFormat0(0, parent.size, glyf.size),
+                    "glyf" to glyf,
+                ),
+            ),
+        )
+        val prepared = assertIs<FontOperationResult.Success<PreparedGlyphData>>(
+            GlyfReader.prepare(parsed.bytes, parsed.font),
+        ).value
+
+        // The first component sets USE_MY_METRICS: the composite is measured through glyph 1.
+        val metricsGlyph = GlyfReader.horizontalMetricsGlyphId(prepared, GlyphId(0))
+        assertEquals(GlyphId(1), assertIs<FontOperationResult.Success<GlyphId>>(metricsGlyph).value)
+
+        // The instruction block announced by the second component is skipped, both copies decode.
+        val outline = assertIs<FontOperationResult.Success<ScalerGlyphOutline>>(
+            GlyfReader.readGlyphOutline(prepared, GlyphId(0), outlineProfile(), CancellationToken.none),
+        ).value
+        assertEquals(DesignBounds(10, 15, 50, 40), outline.bounds)
+        assertEquals(6, outline.pointCount)
+    }
+
+    @Test
+    fun appliesGvarComponentDeltasWhenAComponentCarriesTheReservedFlag0x0010() {
+        // Only the first component carries the reserved bit.
+        val composite = compositeGlyphWithComponentFlags(listOf(0x0023 or 0x0010, 0x0003))
+        val child1 = singlePointGlyph(x = 0, y = 0)
+        val child2 = singlePointGlyph(x = 0, y = 0)
+        val glyf = composite + child1 + child2
+        val parsed = parseFont(
+            minimalTrueTypeFont(
+                glyphCount = 3,
+                tables = mapOf(
+                    "loca" to locaFormat0(0, composite.size, composite.size + child1.size, glyf.size),
+                    "glyf" to glyf,
+                ),
+                extraTables = mapOf(
+                    "fvar" to singleAxisFvarTable(),
+                    "gvar" to gvarTable(
+                        axisCount = 1,
+                        glyphRecords = listOf(
+                            gvarGlyphRecord(
+                                peak = listOf(1.0),
+                                xDeltas = intArrayOf(100, -200, 0, 7, 0, 0),
+                                yDeltas = intArrayOf(300, 50, 0, 0, 9, 0),
+                            ),
+                            ByteArray(0),
+                            ByteArray(0),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val prepared = assertIs<FontOperationResult.Success<PreparedGlyphData>>(
+            GlyfReader.prepare(parsed.bytes, parsed.font),
+        ).value
+
+        val unvaried = assertIs<FontOperationResult.Success<ScalerGlyphOutline>>(
+            GlyfReader.readGlyphOutline(prepared, GlyphId(0), outlineProfile(), CancellationToken.none),
+        ).value
+        assertEquals(DesignBounds(0, 0, 0, 0), unvaried.bounds)
+
+        // Component 0 -> (100, 300), component 1 -> (-200, 50), as without the reserved bit.
+        val varied = assertIs<FontOperationResult.Success<ScalerGlyphOutline>>(
+            GlyfReader.readGlyphOutline(
+                prepared,
+                GlyphId(0),
+                outlineProfile(),
+                CancellationToken.none,
+                listOf(FontAxisCoordinate("wght", 1f)),
+            ),
+        ).value
+        assertEquals(DesignBounds(-200, 50, 100, 300), varied.bounds)
+    }
+
+    @Test
+    fun readsNestedCompositeWhoseComponentsCarryTheReservedFlag0x0010() {
+        val outer = compositeGlyphWithOffsetFlags(componentGlyphId = 1, offsetFlags = 0x0010)
+        val inner = compositeGlyphWithOffsetFlags(componentGlyphId = 2, offsetFlags = 0x0010)
+        val leaf = simpleGlyphWithFalseHeaderBounds()
+        val glyf = outer + inner + leaf
+        val parsed = parseFont(
+            minimalTrueTypeFont(
+                glyphCount = 3,
+                tables = mapOf(
+                    "loca" to locaFormat0(0, outer.size, outer.size + inner.size, glyf.size),
+                    "glyf" to glyf,
+                ),
+            ),
+        )
+
+        val result = GlyfReader.readGlyphOutline(parsed.bytes, parsed.font, GlyphId(0), outlineProfile())
+
+        val outline = assertIs<FontOperationResult.Success<ScalerGlyphOutline>>(result).value
+        assertEquals(DesignBounds(10, 15, 50, 40), outline.bounds)
+        assertEquals(3, outline.pointCount)
+    }
+
+    @Test
+    fun rejectsCompositeComponentCarryingAnUnknownFlag() {
+        val parent = compositeGlyphWithOffsetFlags(componentGlyphId = 1, offsetFlags = 0x8000)
+        val child = simpleGlyphWithFalseHeaderBounds()
+        val glyf = parent + child
+        val parsed = parseFont(
+            minimalTrueTypeFont(
+                glyphCount = 2,
+                tables = mapOf(
+                    "loca" to locaFormat0(0, parent.size, glyf.size),
+                    "glyf" to glyf,
+                ),
+            ),
+        )
+
+        val result = GlyfReader.readGlyphOutline(parsed.bytes, parsed.font, GlyphId(0), outlineProfile())
+
+        val failure = assertIs<FontOperationResult.Failure>(result)
+        assertEquals("font.glyf.unsupported-component", failure.error.code)
+    }
+
+    @Test
+    fun stillRejectsMutuallyExclusiveOffsetFlagsBesideTheReservedFlag0x0010() {
+        val parent = compositeGlyphWithOffsetFlags(
+            componentGlyphId = 1,
+            offsetFlags = 0x0800 or 0x1000 or 0x0010,
+        )
+        val child = simpleGlyphWithFalseHeaderBounds()
+        val glyf = parent + child
+        val parsed = parseFont(
+            minimalTrueTypeFont(
+                glyphCount = 2,
+                tables = mapOf(
+                    "loca" to locaFormat0(0, parent.size, glyf.size),
+                    "glyf" to glyf,
+                ),
+            ),
+        )
+
+        val result = GlyfReader.readGlyphOutline(parsed.bytes, parsed.font, GlyphId(0), outlineProfile())
+
+        val failure = assertIs<FontOperationResult.Failure>(result)
+        assertEquals("font.glyf.invalid-component-flags", failure.error.code)
+    }
+
+    @Test
     fun compositeTransformOverflowReturnsGeometryOverflowInsteadOfSaturating() {
         val parent = compositeGlyphWithUniformScale(componentGlyphId = 1, scale = 32_767)
         val child = simpleGlyphWithRepeatedXDelta(pointCount = 32_771, delta = 32_767)
@@ -1036,6 +1222,33 @@ private fun compositeGlyphWithOffsetFlags(componentGlyphId: Int, offsetFlags: In
         bytes.writeUInt16(12, componentGlyphId)
         bytes.writeInt16(14, 0)
         bytes.writeInt16(16, 0)
+    }
+
+/** One component per flag; every flag must set ARG_1_AND_2_ARE_WORDS (arguments are written as words). */
+private fun compositeGlyphWithComponentFlags(componentFlags: List<Int>): ByteArray {
+    val bytes = ByteArray(10 + componentFlags.size * 8)
+    bytes.writeInt16(0, -1)
+    componentFlags.forEachIndexed { index, flags ->
+        val offset = 10 + index * 8
+        bytes.writeUInt16(offset, flags)
+        bytes.writeUInt16(offset + 2, index + 1)
+    }
+    return bytes
+}
+
+/**
+ * Two components shaped like Arial's. The first sets ARGS_ARE_XY_VALUES, ROUND_XY_TO_GRID, the reserved
+ * bit 0x0010, MORE_COMPONENTS and USE_MY_METRICS; ARG_1_AND_2_ARE_WORDS is clear, so its arguments take
+ * one byte each. The second sets ARG_1_AND_2_ARE_WORDS, ARGS_ARE_XY_VALUES, ROUND_XY_TO_GRID, the reserved
+ * bit and WE_HAVE_INSTRUCTIONS, with word-sized arguments followed by an empty instruction block.
+ */
+private fun arialStyleCompositeGlyph(): ByteArray =
+    ByteArray(26).also { bytes ->
+        bytes.writeInt16(0, -1)
+        bytes.writeUInt16(10, 0x0236)
+        bytes.writeUInt16(12, 1)
+        bytes.writeUInt16(16, 0x0117)
+        bytes.writeUInt16(18, 1)
     }
 
 private fun compositeGlyphWithPointAlignment(

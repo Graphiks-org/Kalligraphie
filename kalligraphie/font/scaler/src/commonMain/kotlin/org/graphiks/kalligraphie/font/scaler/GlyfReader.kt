@@ -1291,6 +1291,14 @@ private const val COMPOSITE_ARG_1_AND_2_ARE_WORDS = 0x0001
 private const val COMPOSITE_ARGS_ARE_XY_VALUES = 0x0002
 private const val COMPOSITE_ROUND_XY_TO_GRID = 0x0004
 private const val COMPOSITE_WE_HAVE_A_SCALE = 0x0008
+
+/**
+ * Bit 4 of a composite component record. The OpenType specification reserves it ("Bits 4, 13, 14 and 15
+ * are reserved: set to 0"), yet the TrueType fonts bundled with macOS (Arial, Times New Roman, Verdana
+ * and others) set it on most of their composite components, and CoreText decodes these fonts. It is
+ * tolerated so that these fonts decode, and never read.
+ */
+private const val COMPOSITE_RESERVED_FLAG_0X0010 = 0x0010
 private const val COMPOSITE_MORE_COMPONENTS = 0x0020
 private const val COMPOSITE_WE_HAVE_AN_X_AND_Y_SCALE = 0x0040
 private const val COMPOSITE_WE_HAVE_A_TWO_BY_TWO = 0x0080
@@ -1303,6 +1311,7 @@ private const val SUPPORTED_COMPOSITE_FLAGS = COMPOSITE_ARG_1_AND_2_ARE_WORDS or
     COMPOSITE_ARGS_ARE_XY_VALUES or
     COMPOSITE_ROUND_XY_TO_GRID or
     COMPOSITE_WE_HAVE_A_SCALE or
+    COMPOSITE_RESERVED_FLAG_0X0010 or
     COMPOSITE_MORE_COMPONENTS or
     COMPOSITE_WE_HAVE_AN_X_AND_Y_SCALE or
     COMPOSITE_WE_HAVE_A_TWO_BY_TWO or
