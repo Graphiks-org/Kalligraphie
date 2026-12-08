@@ -391,6 +391,11 @@ public class PreparedTrueTypeFont internal constructor(
             is FontOperationResult.Failure -> return result
             is FontOperationResult.Cancelled -> return result
         }
+        val ownAdvance = when (val result = MetricsReader.recordedAdvanceIfDifferent(metrics, glyphId, metricsGlyphId)) {
+            is FontOperationResult.Success -> result.value
+            is FontOperationResult.Failure -> return result
+            is FontOperationResult.Cancelled -> return result
+        }
         val deltas = when (val result = trueTypeHorizontalDeltas(glyphData, hvar, metricsGlyphId, checkNotNull(location))) {
             is FontOperationResult.Success -> result.value
             is FontOperationResult.Failure -> return result
@@ -401,7 +406,7 @@ public class PreparedTrueTypeFont internal constructor(
             is FontOperationResult.Failure -> return result
             is FontOperationResult.Cancelled -> return result
         }
-        return MetricsReader.readGlyphMetrics(metrics, bounds, metricsGlyphId, layoutSize, deltas)
+        return MetricsReader.readGlyphMetrics(metrics, bounds, metricsGlyphId, layoutSize, deltas, ownAdvance)
     }
 
     private val instancedInkBoundsCache = InstancedInkBoundsCache(capacity = INSTANCED_INK_BOUNDS_CAPACITY)

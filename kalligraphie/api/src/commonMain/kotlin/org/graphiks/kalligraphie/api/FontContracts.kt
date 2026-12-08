@@ -849,6 +849,17 @@ public data class GlyphMetrics(
     public val bounds: DesignBounds = DesignBounds.empty,
     /** Ink bounds in layout units. */
     public val scaledBounds: LayoutBounds = LayoutBounds.empty,
+    /**
+     * Advance width recorded in the font's `hmtx` table for the requested glyph itself, in design units and
+     * without any variation delta. Non-null only when the glyph is a composite whose metrics come from a
+     * component that sets `USE_MY_METRICS` and whose recorded advance differs from the one recorded for the
+     * requested glyph; `null` for every other glyph, including a redirect where both glyphs record the same
+     * advance. [advanceWidthDesignUnits] always follows the component, as the specification requires; at a
+     * non-default location it also carries the component's variation delta, so a redirect is detected by
+     * testing this value for `null`, never by comparing it with [advanceWidthDesignUnits]. At the default
+     * location a rasterizer that ignores the flag, such as CoreText, advances by this value instead.
+     */
+    public val ownAdvanceWidthDesignUnits: Int? = null,
 )
 
 /**

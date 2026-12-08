@@ -5,6 +5,7 @@ package org.graphiks.kalligraphie.font.scaler
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import org.graphiks.kalligraphie.api.FontAxisCoordinate
 import org.graphiks.kalligraphie.api.FontMetrics
 import org.graphiks.kalligraphie.api.FontOperationResult
@@ -163,6 +164,119 @@ class VariationMetricsTest {
         assertEquals(20, varied.leftSideBearingDesignUnits)
     }
 
+    /** Default location: the applied advance follows the component, the recorded one is reported. */
+    @Test
+    fun reportsTheRecordedAdvanceWhenACompositeRedirectsToADifferentOne() {
+        val prepared = preparedFont(
+            glyphCount = 2,
+            glyfOverride = compositeGlyphWithMetricsSource(componentGlyphId = 1) + singlePointGlyph(0, 0),
+            hmtx = hmtx(listOf(924 to 5, 972 to 20)),
+            hhea = hhea(numberOfHMetrics = 2),
+        )
+
+        val metrics = metricsFor(prepared, glyphId = 0, wght = null)
+        assertEquals(972, metrics.advanceWidthDesignUnits)
+        assertEquals(924, metrics.ownAdvanceWidthDesignUnits)
+    }
+
+    /**
+     * Nothing to report for a simple glyph, a redirect whose advances coincide, or a composite without
+     * the flag.
+     */
+    @Test
+    fun reportsNoRecordedAdvanceWhenNoneDiffers() {
+        assertEquals(null, metricsFor(preparedFont(glyphCount = 2), glyphId = 1, wght = null).ownAdvanceWidthDesignUnits)
+
+        val sameAdvance = preparedFont(
+            glyphCount = 2,
+            glyfOverride = compositeGlyphWithMetricsSource(componentGlyphId = 1) + singlePointGlyph(0, 0),
+            hmtx = hmtx(listOf(600 to 5, 600 to 20)),
+            hhea = hhea(numberOfHMetrics = 2),
+        )
+        assertEquals(null, metricsFor(sameAdvance, glyphId = 0, wght = null).ownAdvanceWidthDesignUnits)
+
+        val noFlag = preparedFont(
+            glyphCount = 2,
+            glyfOverride = compositeGlyphWithoutMetricsSource(componentGlyphId = 1) + singlePointGlyph(0, 0),
+            hmtx = hmtx(listOf(924 to 5, 972 to 20)),
+            hhea = hhea(numberOfHMetrics = 2),
+        )
+        val metrics = metricsFor(noFlag, glyphId = 0, wght = null)
+        assertEquals(924, metrics.advanceWidthDesignUnits)
+        assertEquals(null, metrics.ownAdvanceWidthDesignUnits)
+    }
+
+    /** Non-default location: the applied advance takes the component's delta, the recorded one takes none. */
+    @Test
+    fun reportsTheRecordedAdvanceAtANonDefaultLocationWithoutTheDelta() {
+        val prepared = preparedFont(
+            glyphCount = 2,
+            glyfOverride = compositeGlyphWithMetricsSource(componentGlyphId = 1) + singlePointGlyph(0, 0),
+            hmtx = hmtx(listOf(900 to 5, 600 to 20)),
+            hhea = hhea(numberOfHMetrics = 2),
+            extraTables = mapOf(
+                "fvar" to singleAxisFvarTable(),
+                "HVAR" to hvarTable(advanceDeltas = intArrayOf(999, 86)),
+            ),
+        )
+
+        val varied = metricsFor(prepared, glyphId = 0, wght = 1f)
+        assertEquals(686, varied.advanceWidthDesignUnits)
+        assertEquals(900, varied.ownAdvanceWidthDesignUnits)
+    }
+
+    /**
+     * Non-default location, equal recorded advances: the component's variation delta alone makes nothing
+     * reportable. The field is tested for `null`, never compared with the applied advance.
+     */
+    @Test
+    fun reportsNoRecordedAdvanceAtANonDefaultLocationWhenTheRecordedAdvancesCoincide() {
+        val prepared = preparedFont(
+            glyphCount = 2,
+            glyfOverride = compositeGlyphWithMetricsSource(componentGlyphId = 1) + singlePointGlyph(0, 0),
+            hmtx = hmtx(listOf(600 to 5, 600 to 20)),
+            hhea = hhea(numberOfHMetrics = 2),
+            extraTables = mapOf(
+                "fvar" to singleAxisFvarTable(),
+                "HVAR" to hvarTable(advanceDeltas = intArrayOf(999, 86)),
+            ),
+        )
+
+        val varied = metricsFor(prepared, glyphId = 0, wght = 1f)
+        assertEquals(686, varied.advanceWidthDesignUnits)
+        assertNull(varied.ownAdvanceWidthDesignUnits)
+    }
+
+    /** Glyph 0 borrows from glyph 1, which borrows from glyph 2: the chain is followed to the end. */
+    @Test
+    fun followsANestedMetricsSource() {
+        val prepared = preparedFontFromGlyphs(
+            glyphs = listOf(
+                compositeGlyphWithMetricsSource(componentGlyphId = 1),
+                compositeGlyphWithMetricsSource(componentGlyphId = 2),
+                singlePointGlyph(0, 0),
+            ),
+            hmtx = hmtx(listOf(900 to 5, 800 to 10, 600 to 20)),
+        )
+
+        val metrics = metricsFor(prepared, glyphId = 0, wght = null)
+        assertEquals(600, metrics.advanceWidthDesignUnits)
+        assertEquals(900, metrics.ownAdvanceWidthDesignUnits)
+    }
+
+    /** The requested glyph's `hmtx` entry is cut short: a typed failure, never an invented value. */
+    @Test
+    fun failsWhenTheRecordedAdvanceOfARedirectedCompositeIsTruncated() {
+        val prepared = preparedFontFromGlyphs(
+            glyphs = listOf(singlePointGlyph(0, 0), compositeGlyphWithMetricsSource(componentGlyphId = 0)),
+            hmtx = hmtx(listOf(972 to 20, 924 to 5)).copyOf(6),
+        )
+
+        val result = prepared.readGlyphMetrics(GlyphId(1), LAYOUT_SIZE, emptyList())
+
+        assertIs<FontOperationResult.Failure>(result)
+    }
+
     /**
      * A glyph carries both an `HVAR` row (86) and a `gvar` phantom delta (40). The `HVAR` value must
      * win and the phantom must not be added, so the advance is 600 + 86, not 600 + 86 + 40.
@@ -304,6 +418,35 @@ class VariationMetricsTest {
         assertIs<FontOperationResult.Success<org.graphiks.kalligraphie.api.FontMetrics>>(
             prepared.readFontMetrics(axes(wght)),
         ).value
+
+    /** No `USE_MY_METRICS` on the component: the composite keeps its own `hmtx` entry. */
+    private fun compositeGlyphWithoutMetricsSource(componentGlyphId: Int): ByteArray =
+        ByteArray(18).also { bytes ->
+            bytes.writeInt16(0, -1)
+            bytes.writeUInt16(10, 0x0001 or 0x0002)
+            bytes.writeUInt16(12, componentGlyphId)
+            bytes.writeInt16(14, 0)
+            bytes.writeInt16(16, 0)
+        }
+
+    /** A TrueType font whose glyphs are laid out in order; `hhea` declares one long metric per glyph. */
+    private fun preparedFontFromGlyphs(
+        glyphs: List<ByteArray>,
+        hmtx: ByteArray,
+        extraTables: Map<String, ByteArray> = emptyMap(),
+    ): PreparedTrueTypeFont {
+        val glyf = glyphs.reduce { acc, bytes -> acc + bytes }
+        val offsets = IntArray(glyphs.size + 1)
+        glyphs.forEachIndexed { index, bytes -> offsets[index + 1] = offsets[index] + bytes.size }
+        val bytes = minimalTrueTypeFont(
+            glyphCount = glyphs.size,
+            tables = mapOf("loca" to locaFormat0(*offsets), "glyf" to glyf),
+            extraTables = mapOf("hhea" to hhea(numberOfHMetrics = glyphs.size), "hmtx" to hmtx) + extraTables,
+        )
+        val source = FontSource(bytes, FontSourceProvenance("composite-metrics.ttf"))
+        val parsed = assertIs<FontOperationResult.Success<ParsedTrueTypeFont>>(SfntReader.readMetadata(source)).value
+        return PreparedTrueTypeFont(source, parsed)
+    }
 
     private fun metricsFor(prepared: PreparedTrueTypeFont, glyphId: Int, wght: Float?): GlyphMetrics =
         assertIs<FontOperationResult.Success<GlyphMetrics>>(

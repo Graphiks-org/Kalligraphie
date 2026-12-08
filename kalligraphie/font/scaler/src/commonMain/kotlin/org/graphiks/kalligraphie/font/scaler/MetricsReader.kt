@@ -117,12 +117,19 @@ internal object MetricsReader {
             is FontOperationResult.Failure -> return result
             is FontOperationResult.Cancelled -> return result
         }
-        return finishMetrics(prepared, metrics, bounds, layoutSize, deltas)
+        val ownAdvance = when (val result = recordedAdvanceIfDifferent(prepared, glyphId, metricsGlyphId)) {
+            is FontOperationResult.Success -> result.value
+            is FontOperationResult.Failure -> return result
+            is FontOperationResult.Cancelled -> return result
+        }
+        return finishMetrics(prepared, metrics, bounds, layoutSize, deltas, ownAdvance)
     }
 
     /**
      * Reads metrics with caller-supplied ink [bounds], where the metrics glyph
-     * index equals [glyphId].
+     * index equals [glyphId]. [ownAdvanceWidthDesignUnits] is the advance width recorded
+     * for the requested glyph when [glyphId] is a `USE_MY_METRICS` source bringing a
+     * different one; `null` otherwise.
      *
      * This is the shared overload for both routes that cannot use the static
      * `glyf` header bbox: a face without a `glyf` table (CFF/CFF2), and the
@@ -135,6 +142,7 @@ internal object MetricsReader {
         glyphId: GlyphId,
         layoutSize: Float,
         deltas: MetricVariationDeltas = MetricVariationDeltas(),
+        ownAdvanceWidthDesignUnits: Int? = null,
     ): FontOperationResult<GlyphMetrics> {
         if (!layoutSize.isFinite()) {
             return failure(FontError.InvalidInstanceDescriptor("layoutSize must be finite."))
@@ -147,7 +155,7 @@ internal object MetricsReader {
             is FontOperationResult.Failure -> return result
             is FontOperationResult.Cancelled -> return result
         }
-        return finishMetrics(prepared, metrics, bounds, layoutSize, deltas)
+        return finishMetrics(prepared, metrics, bounds, layoutSize, deltas, ownAdvanceWidthDesignUnits)
     }
 
     private fun readHorizontalMetrics(
@@ -197,12 +205,39 @@ internal object MetricsReader {
         return FontOperationResult.Success(metrics)
     }
 
+    /**
+     * The advance width recorded in `hmtx` for [requestedGlyphId] when its metrics come from another glyph
+     * ([metricsGlyphId], a component that sets `USE_MY_METRICS`) with a different recorded advance; `null`
+     * when the two glyphs are the same or record the same advance. Read without any variation delta.
+     */
+    internal fun recordedAdvanceIfDifferent(
+        prepared: PreparedMetricsData,
+        requestedGlyphId: GlyphId,
+        metricsGlyphId: GlyphId,
+    ): FontOperationResult<Int?> {
+        if (requestedGlyphId == metricsGlyphId) return FontOperationResult.Success(null)
+        val requested = when (val result = readHorizontalMetrics(prepared, requestedGlyphId)) {
+            is FontOperationResult.Success -> result.value
+            is FontOperationResult.Failure -> return result
+            is FontOperationResult.Cancelled -> return result
+        }
+        val applied = when (val result = readHorizontalMetrics(prepared, metricsGlyphId)) {
+            is FontOperationResult.Success -> result.value
+            is FontOperationResult.Failure -> return result
+            is FontOperationResult.Cancelled -> return result
+        }
+        return FontOperationResult.Success(
+            requested.advanceWidth.takeIf { it != applied.advanceWidth },
+        )
+    }
+
     private fun finishMetrics(
         prepared: PreparedMetricsData,
         metrics: HorizontalMetrics,
         bounds: DesignBounds,
         layoutSize: Float,
         deltas: MetricVariationDeltas,
+        ownAdvanceWidthDesignUnits: Int? = null,
     ): FontOperationResult<GlyphMetrics> {
         val advanceDesignUnits = roundMetric(metrics.advanceWidth.toDouble() + deltas.advance)
         val lsbDesignUnits = roundMetric(metrics.leftSideBearing.toDouble() + deltas.sideBearing)
@@ -221,6 +256,7 @@ internal object MetricsReader {
                 leftSideBearing = leftSideBearing,
                 bounds = bounds,
                 scaledBounds = scaledBounds,
+                ownAdvanceWidthDesignUnits = ownAdvanceWidthDesignUnits,
             ),
         )
     }
