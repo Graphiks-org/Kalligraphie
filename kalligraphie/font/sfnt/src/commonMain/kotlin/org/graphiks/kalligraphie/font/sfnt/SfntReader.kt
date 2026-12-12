@@ -8,7 +8,9 @@ import org.graphiks.kalligraphie.api.FontDiagnosticLocation
 import org.graphiks.kalligraphie.api.FontDiagnosticSeverity
 import org.graphiks.kalligraphie.api.FontError
 import org.graphiks.kalligraphie.api.FontFaceMetadata
+import org.graphiks.kalligraphie.api.FontFaceStyle
 import org.graphiks.kalligraphie.api.FontOperationResult
+import org.graphiks.kalligraphie.api.FontSlant
 import org.graphiks.kalligraphie.api.FontSource
 import org.graphiks.kalligraphie.api.sortedDiagnostics
 import org.graphiks.kalligraphie.api.toDiagnostic
@@ -40,7 +42,7 @@ public object SfntReader {
      * with diagnostics identifying the invalid container or table.
      */
     public fun readMetadata(source: FontSource): FontOperationResult<ParsedTrueTypeFont> {
-        return readMetadataAt(source.copyBytes(), 0)
+        return source.withInternalBytes { bytes -> readMetadataAt(bytes, 0) }
     }
 
     internal fun readMetadataAt(bytes: ByteArray, directoryOffset: Int): FontOperationResult<ParsedTrueTypeFont> {
@@ -198,6 +200,7 @@ public object SfntReader {
         val names = parseNameTable(bytes, records.getValue("name")) ?: return failure(
             FontError.InvalidFontData("name table is invalid.", FontDiagnosticLocation.Table("name")),
         )
+        val style = parseFaceStyle(bytes, records.getValue("head"), records["OS/2"])
 
         return FontOperationResult.Success(
             ParsedTrueTypeFont(
@@ -207,6 +210,10 @@ public object SfntReader {
                     styleName = names.styleName,
                     unitsPerEm = unitsPerEm,
                     glyphCount = glyphCount,
+                    style = style,
+                    typographicFamilyName = names.typographicFamilyName,
+                    typographicStyleName = names.typographicStyleName,
+                    postScriptName = names.postScriptName,
                 ),
                 indexToLocFormat = indexToLocFormat,
                 flavor = flavor,
@@ -224,6 +231,62 @@ public object SfntReader {
         return readInt16(table, 50)
     }
 
+    private fun parseFaceStyle(bytes: ByteArray, head: TableRecord, os2Record: TableRecord?): FontFaceStyle {
+        val headTable = slice(bytes, head)
+        val macStyle = headTable?.let { readUInt16(it, 44)?.toInt() } ?: 0
+        val macBold = (macStyle and 0x0001) != 0
+        val macItalic = (macStyle and 0x0002) != 0
+
+        val os2Table = os2Record?.let { slice(bytes, it) }?.takeIf { it.size >= 64 }
+        if (os2Table == null) {
+            val weight = if (macBold) 700 else 400
+            val slant = if (macItalic) FontSlant.ITALIC else FontSlant.UPRIGHT
+            return FontFaceStyle(weight = weight, width = 5, slant = slant)
+        }
+
+        val rawWeight = readUInt16(os2Table, 4)?.toInt() ?: 0
+        val rawWidth = readUInt16(os2Table, 6)?.toInt() ?: 0
+        val fsSelection = readUInt16(os2Table, 62)?.toInt() ?: 0
+
+        val weight = when {
+            rawWeight in 1..1000 -> rawWeight
+            rawWeight > 1000 -> 1000
+            macBold -> 700
+            else -> 400
+        }
+        val width = when {
+            rawWidth in 1..9 -> rawWidth
+            rawWidth > 9 -> 9
+            else -> 5
+        }
+        val slant = when {
+            (fsSelection and 0x0200) != 0 -> FontSlant.OBLIQUE
+            (fsSelection and 0x0001) != 0 -> FontSlant.ITALIC
+            macItalic -> FontSlant.ITALIC
+            else -> FontSlant.UPRIGHT
+        }
+        return FontFaceStyle(weight = weight, width = width, slant = slant)
+    }
+
+    private class NameCandidate {
+        var unicodeEnglish: String? = null
+        var unicodeFallback: String? = null
+        var macEnglish: String? = null
+        var macFallback: String? = null
+
+        fun recordUnicode(isEnglish: Boolean, value: String) {
+            if (isEnglish && unicodeEnglish == null) unicodeEnglish = value
+            if (unicodeFallback == null) unicodeFallback = value
+        }
+
+        fun recordMac(isEnglish: Boolean, value: String) {
+            if (isEnglish && macEnglish == null) macEnglish = value
+            if (macFallback == null) macFallback = value
+        }
+
+        fun resolve(): String? = unicodeEnglish ?: unicodeFallback ?: macEnglish ?: macFallback
+    }
+
     private fun parseNameTable(bytes: ByteArray, name: TableRecord): ParsedNames? {
         val table = slice(bytes, name) ?: return null
         val count = readUInt16(table, 2)?.toInt() ?: return null
@@ -233,14 +296,20 @@ public object SfntReader {
             return null
         }
 
-        var familyEnglish: String? = null
-        var styleEnglish: String? = null
-        var familyFallback: String? = null
-        var styleFallback: String? = null
-        var familyMacintoshEnglish: String? = null
-        var styleMacintoshEnglish: String? = null
-        var familyMacintoshFallback: String? = null
-        var styleMacintoshFallback: String? = null
+        val family = NameCandidate()
+        val style = NameCandidate()
+        val postScript = NameCandidate()
+        val typographicFamily = NameCandidate()
+        val typographicStyle = NameCandidate()
+
+        fun slotFor(nameId: Int): NameCandidate? = when (nameId) {
+            1 -> family
+            2 -> style
+            6 -> postScript
+            16 -> typographicFamily
+            17 -> typographicStyle
+            else -> null
+        }
 
         var cursor = 6
         repeat(count) {
@@ -250,52 +319,51 @@ public object SfntReader {
             val nameId = readUInt16(table, cursor + 6)?.toInt() ?: return null
             val length = readUInt16(table, cursor + 8)?.toInt() ?: return null
             val offset = readUInt16(table, cursor + 10)?.toInt() ?: return null
-            if (isUnicodeNameRecord(platformId, encodingId)) {
-                val bytesStart = stringOffset + offset
-                val bytesEnd = checkedRangeEnd(bytesStart, length, table.size) ?: return@repeat
-                val value = decodeUtf16Be(table, bytesStart, bytesEnd)
-                    ?.takeIf(String::isNotBlank)
-                    ?: return@repeat
-                if (nameId == 1) {
-                    if (isEnglishUnicodeNameRecord(platformId, languageId)) {
-                        familyEnglish = familyEnglish ?: value
+            val slot = slotFor(nameId)
+            if (slot != null) {
+                if (isUnicodeNameRecord(platformId, encodingId)) {
+                    val bytesStart = stringOffset + offset
+                    val bytesEnd = checkedRangeEnd(bytesStart, length, table.size) ?: run {
+                        cursor += 12
+                        return@repeat
                     }
-                    familyFallback = familyFallback ?: value
-                }
-                if (nameId == 2) {
-                    if (isEnglishUnicodeNameRecord(platformId, languageId)) {
-                        styleEnglish = styleEnglish ?: value
+                    val value = decodeUtf16Be(table, bytesStart, bytesEnd)
+                        ?.takeIf(String::isNotBlank)
+                        ?: run {
+                            cursor += 12
+                            return@repeat
+                        }
+                    slot.recordUnicode(isEnglishUnicodeNameRecord(platformId, languageId), value)
+                } else if (isMacintoshRomanNameRecord(platformId, encodingId)) {
+                    // The `name` table permits a face to publish its only names in the Macintosh
+                    // Roman encoding, with no Unicode record at all; those names remain a
+                    // legitimate last resort after every Unicode record.
+                    val bytesStart = stringOffset + offset
+                    val bytesEnd = checkedRangeEnd(bytesStart, length, table.size) ?: run {
+                        cursor += 12
+                        return@repeat
                     }
-                    styleFallback = styleFallback ?: value
-                }
-            } else if (isMacintoshRomanNameRecord(platformId, encodingId)) {
-                // The `name` table permits a face to publish its only family and style names
-                // in the Macintosh Roman encoding, with no Unicode record at all; those names
-                // remain a legitimate last resort after every Unicode record.
-                val bytesStart = stringOffset + offset
-                val bytesEnd = checkedRangeEnd(bytesStart, length, table.size) ?: return@repeat
-                val value = decodeMacintoshRoman(table, bytesStart, bytesEnd)
-                    .takeIf(String::isNotBlank)
-                    ?: return@repeat
-                if (nameId == 1) {
-                    if (languageId == 0) {
-                        familyMacintoshEnglish = familyMacintoshEnglish ?: value
-                    }
-                    familyMacintoshFallback = familyMacintoshFallback ?: value
-                }
-                if (nameId == 2) {
-                    if (languageId == 0) {
-                        styleMacintoshEnglish = styleMacintoshEnglish ?: value
-                    }
-                    styleMacintoshFallback = styleMacintoshFallback ?: value
+                    val value = decodeMacintoshRoman(table, bytesStart, bytesEnd)
+                        .takeIf(String::isNotBlank)
+                        ?: run {
+                            cursor += 12
+                            return@repeat
+                        }
+                    slot.recordMac(languageId == 0, value)
                 }
             }
             cursor += 12
         }
 
-        val familyName = familyEnglish ?: familyFallback ?: familyMacintoshEnglish ?: familyMacintoshFallback ?: return null
-        val styleName = styleEnglish ?: styleFallback ?: styleMacintoshEnglish ?: styleMacintoshFallback ?: return null
-        return ParsedNames(familyName, styleName)
+        val familyName = family.resolve() ?: return null
+        val styleName = style.resolve() ?: return null
+        return ParsedNames(
+            familyName = familyName,
+            styleName = styleName,
+            typographicFamilyName = typographicFamily.resolve(),
+            typographicStyleName = typographicStyle.resolve(),
+            postScriptName = postScript.resolve(),
+        )
     }
 
     private fun decodeUtf16Be(bytes: ByteArray, start: Int, end: Int): String? {
@@ -441,6 +509,9 @@ public data class TableRecord(
 private data class ParsedNames(
     val familyName: String,
     val styleName: String,
+    val typographicFamilyName: String?,
+    val typographicStyleName: String?,
+    val postScriptName: String?,
 )
 
 /**
@@ -602,6 +673,22 @@ private val MAC_ROMAN_HIGH_BYTES: CharArray = charArrayOf(
     '\u02DB', '\u02C7',
 )
 
+
+/**
+ * Maps a Unicode scalar to its single-byte Macintosh Roman code (`0..255`), or `-1` when the
+ * scalar has no Macintosh Roman encoding.
+ */
+@org.graphiks.kalligraphie.api.KalligraphieInternalApi
+public fun unicodeToMacRomanByte(codePoint: Int): Int {
+    if (codePoint in 0..0x7F) return codePoint
+    return MAC_ROMAN_FROM_UNICODE[codePoint] ?: -1
+}
+
+private val MAC_ROMAN_FROM_UNICODE: Map<Int, Int> = buildMap(MAC_ROMAN_HIGH_BYTES.size) {
+    for (index in MAC_ROMAN_HIGH_BYTES.indices) {
+        put(MAC_ROMAN_HIGH_BYTES[index].code, 0x80 + index)
+    }
+}
 
 private const val TRUE_TYPE_MAXP_LENGTH = 32
 private const val TRUE_TYPE_MAXP_VERSION: UInt = 0x00010000u

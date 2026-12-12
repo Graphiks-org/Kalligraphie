@@ -192,6 +192,13 @@ public class FontSource(
 
     /** Returns a defensive copy of the captured font bytes. */
     public fun copyBytes(): ByteArray = capturedBytes.copyOf()
+
+    /**
+     * Grants internal decoders read-only access to the owned immutable byte snapshot without an
+     * extra defensive copy. Callers must never mutate the passed array or expose it publicly.
+     */
+    @KalligraphieInternalApi
+    public fun <T> withInternalBytes(block: (ByteArray) -> T): T = block(capturedBytes)
 }
 
 internal fun ByteArray.sha256Hex(): String {

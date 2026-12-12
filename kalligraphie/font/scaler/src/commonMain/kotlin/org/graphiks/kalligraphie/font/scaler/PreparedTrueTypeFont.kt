@@ -63,13 +63,13 @@ public class PreparedTrueTypeFont internal constructor(
      * @param source validated or unvalidated source bytes to retain by copy.
      * @param parsedFont metadata and table ranges produced for the same source.
      */
-    public constructor(source: FontSource, parsedFont: ParsedTrueTypeFont) : this(source.copyBytes(), parsedFont)
+    public constructor(source: FontSource, parsedFont: ParsedTrueTypeFont) : this(source.withInternalBytes { it }, parsedFont)
 
-    /** @suppress Creates sibling decoders sharing one private defensive source copy. */
+    /** @suppress Creates sibling decoders sharing one private immutable source snapshot. */
     public companion object {
         /** @suppress Assembly-only factory; no mutable backing escapes. */
         public fun prepareFaces(source: FontSource, faces: List<ParsedTrueTypeFont>): List<PreparedTrueTypeFont> {
-            val capturedBytes = source.copyBytes()
+            val capturedBytes = source.withInternalBytes { it }
             return faces.map { PreparedTrueTypeFont(capturedBytes, it) }
         }
 
@@ -95,6 +95,13 @@ public class PreparedTrueTypeFont internal constructor(
      * decoder state. The operation is safe to invoke concurrently.
      */
     public fun copySourceBytes(): ByteArray = sourceBytes.copyOf()
+
+    /**
+     * Grants internal catalog probes read-only access to the immutable captured source bytes
+     * without copying the container. Callers must never mutate or expose the passed array.
+     */
+    @org.graphiks.kalligraphie.api.KalligraphieInternalApi
+    public fun <T> withInternalSourceBytes(block: (ByteArray) -> T): T = block(sourceBytes)
 
     private val cmapResult: FontOperationResult<UnicodeCmapLookup> by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         val record = parsedFont.tableRecords["cmap"]
@@ -298,6 +305,14 @@ public class PreparedTrueTypeFont internal constructor(
                 is FontOperationResult.Failure -> lookup
                 is FontOperationResult.Cancelled -> lookup
             }
+            is FontOperationResult.Failure -> result
+            is FontOperationResult.Cancelled -> result
+        }
+
+    /** Resolves a batch of Unicode scalar values to raw glyph identifiers without rescanning `cmap`. */
+    public fun resolveGlyphIds(codePoints: IntArray): FontOperationResult<IntArray> =
+        when (val result = cmapResult) {
+            is FontOperationResult.Success -> result.value.resolveGlyphIds(codePoints)
             is FontOperationResult.Failure -> result
             is FontOperationResult.Cancelled -> result
         }

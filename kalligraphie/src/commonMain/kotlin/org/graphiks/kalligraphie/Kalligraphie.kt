@@ -97,18 +97,18 @@ public object Kalligraphie {
     ): TextDecodingOutcome = TextSnapshots.decodeUtf16(version, slices, profile, cancellationToken)
 
     /**
-     * Loads one single-face TrueType font from an in-memory byte array.
+     * Loads a standalone OpenType/TrueType font or TrueType/OpenType collection from an in-memory byte array.
      *
      * The input is captured before parsing, so subsequent mutations of
      * [sourceBytes] cannot change the returned catalog. [provenance] is
      * retained as the caller-supplied origin label for diagnostics; it is not
-     * treated as a cryptographic identity. The accepted SFNT signatures are
-     * TrueType `0x00010000` and the legacy `true` tag. Single-face WOFF 1.0
-     * (`wOFF`) and WOFF 2.0 (`wOF2`) containers are also accepted and decoded
-     * to a standalone SFNT before parsing. Collection (`ttcf`), a WOFF/WOFF2
-     * `ttcf` flavor, CFF/OpenType (`OTTO`), Type 1 (`typ1`), truncated data,
-     * missing tables, and malformed table ranges produce typed
-     * [FontOperationResult.Failure] values.
+     * treated as a cryptographic identity. Accepted formats are standalone SFNT
+     * (`0x00010000`, `true`, and `OTTO` for CFF/CFF2), TrueType/OpenType
+     * collections (`ttcf` v1/v2, exposing every valid face with its original
+     * `faceIndex`), and single-face WOFF 1.0 (`wOFF`) and WOFF 2.0 (`wOF2`)
+     * containers decoded to standalone SFNT before parsing. WOFF/WOFF2 `ttcf`
+     * collections, Type 1 (`typ1`), truncated data, missing tables, and
+     * malformed table ranges produce typed [FontOperationResult.Failure] values.
      *
      * A successful catalog is an immutable snapshot safe to share between
      * threads. It owns the parsed source snapshot but not any renderer
@@ -117,8 +117,8 @@ public object Kalligraphie {
      * acquisitions while rejecting later ones. The catalog and layout values
      * remain usable independently of resolver closure.
      *
-     * @param sourceBytes bytes containing exactly one supported SFNT face, or a
-     * single-face WOFF 1.0 or WOFF 2.0 container that decodes to one.
+     * @param sourceBytes bytes containing a supported SFNT face, a `ttcf`
+     * collection, or a single-face WOFF 1.0 / WOFF 2.0 container.
      * @param provenance caller-declared name or origin used for diagnostics and
      * audit trails.
      * @param cachePolicy simultaneous per-face and aggregate per-catalog retention bounds for
@@ -139,15 +139,36 @@ public object Kalligraphie {
     )
 
     /**
-     * Loads an ordered immutable catalog from multiple in-memory TrueType [sources].
+     * Loads a single face at [faceIndex] from an in-memory collection (`ttcf`) or standalone font
+     * without parsing sibling collection directories.
+     *
+     * Standalone SFNT/WOFF/WOFF2 inputs accept only `faceIndex == 0`; negative or out-of-range
+     * indices return a typed [FontOperationResult.Failure].
+     */
+    public fun embedded(
+        sourceBytes: ByteArray,
+        faceIndex: Int,
+        provenance: FontSourceProvenance,
+        cachePolicy: FontMaterializationCachePolicy = FontMaterializationCachePolicy.disabled,
+        cacheScope: FontCacheScope? = null,
+    ): FontOperationResult<FontCatalogSnapshot> = EmbeddedFontCatalogFactory.createSingleFace(
+        source = FontSource(sourceBytes = sourceBytes, provenance = provenance),
+        faceIndex = faceIndex,
+        cachePolicy = cachePolicy,
+        cacheScope = cacheScope,
+    )
+
+    /**
+     * Loads an ordered immutable catalog from multiple in-memory OpenType/TrueType [sources].
      *
      * The list is captured before parsing and each [FontSource] already owns a defensive byte
      * copy. Provider order is preserved as the standard deterministic fallback order from which
-     * callers can build a `FontResolutionPolicySnapshot`. Every source contributes exactly one
-     * face; duplicate source content, an empty list, malformed data, and unsupported containers
-     * produce typed [FontOperationResult.Failure] values. A successful catalog retains no native
-     * handle or renderer resource and is safe to share between threads. [cachePolicy] is a
-     * retention budget only: it never changes catalog, face, instance, asset, or representation
+     * callers can build a `FontResolutionPolicySnapshot`. Each standalone SFNT/WOFF/WOFF2 source
+     * contributes one face, while each `ttcf` collection contributes every valid face in original
+     * `faceIndex` order; duplicate source content, an empty list, malformed data, and unsupported
+     * containers produce typed [FontOperationResult.Failure] values. A successful catalog retains
+     * no native handle or renderer resource and is safe to share between threads. [cachePolicy] is
+     * a retention budget only: it never changes catalog, face, instance, asset, or representation
      * identity and never retains a caller's resolver or asset handle.
      *
      * @param cachePolicy simultaneous per-face and aggregate per-catalog retention bounds for

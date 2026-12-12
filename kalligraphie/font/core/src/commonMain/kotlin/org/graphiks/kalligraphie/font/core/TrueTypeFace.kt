@@ -251,6 +251,10 @@ internal data class TrueTypeFontInstance(
         return resource.preparedFont.resolveGlyph(codePoint)
     }
 
+    override fun resolveGlyphs(codePoints: IntArray): FontOperationResult<IntArray> {
+        return resource.preparedFont.resolveGlyphIds(codePoints)
+    }
+
     override fun resolveGlyph(
         codePoint: Int,
         variationSelector: Int,
