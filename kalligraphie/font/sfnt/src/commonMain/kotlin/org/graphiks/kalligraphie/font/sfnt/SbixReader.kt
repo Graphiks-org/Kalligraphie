@@ -103,6 +103,40 @@ public object SbixReader {
     public fun hasSupportedVersionOneHeader(sbixTable: ByteArray): Boolean =
         sbixTable.size >= SBIT_HEADER_BASE_LENGTH && readUInt16(sbixTable, 0)?.toInt() == SBIT_VERSION_ONE
 
+    /** Lists declared strikes from an `sbix` table without copying table bytes. */
+    public fun listStrikesFromSource(
+        sourceBytes: ByteArray,
+        tableOffset: Int,
+        tableLength: Int,
+        maxStrikes: Int = MAX_CAPABILITY_STRIKES,
+    ): List<BitmapStrike> {
+        val end = checkedRangeEnd(tableOffset.toLong(), tableLength.toLong(), sourceBytes.size) ?: return emptyList()
+        if (tableLength < SBIT_HEADER_BASE_LENGTH) return emptyList()
+        if (readUInt16(sourceBytes, tableOffset)?.toInt() != SBIT_VERSION_ONE) return emptyList()
+        val flags = readUInt16(sourceBytes, tableOffset + 2)?.toInt() ?: return emptyList()
+        if ((flags and 0xFFFC) != 0) return emptyList()
+        val strikeCount = readUInt32(sourceBytes, tableOffset + 4)?.toLong() ?: return emptyList()
+        if (strikeCount !in 1L..maxStrikes.toLong()) return emptyList()
+        if (checkedRangeEnd(tableOffset.toLong() + SBIT_HEADER_BASE_LENGTH, strikeCount * STRIKE_OFFSET_LENGTH.toLong(), end) == null) {
+            return emptyList()
+        }
+        val out = ArrayList<BitmapStrike>(strikeCount.toInt())
+        repeat(strikeCount.toInt()) { index ->
+            val relStrikeOffset = readUInt32(sourceBytes, tableOffset + SBIT_HEADER_BASE_LENGTH + index * STRIKE_OFFSET_LENGTH)?.toLong()
+                ?: return emptyList()
+            val absStrikeOffset = tableOffset.toLong() + relStrikeOffset
+            if (checkedRangeEnd(absStrikeOffset, STRIKE_HEADER_BASE_LENGTH.toLong(), end) == null) return emptyList()
+            val ppem = readUInt16(sourceBytes, absStrikeOffset.toInt())?.toInt() ?: return emptyList()
+            if (ppem <= 0) return emptyList()
+            out += BitmapStrike(ppem, ppem, SBIT_BIT_DEPTH)
+        }
+        return out
+    }
+
+    /** Lists valid declared strikes from an `sbix` header without decoding glyph image payloads. */
+    public fun listStrikes(sbixTable: ByteArray, maxStrikes: Int = MAX_CAPABILITY_STRIKES): List<BitmapStrike> =
+        listStrikesFromSource(sbixTable, 0, sbixTable.size, maxStrikes)
+
     /**
      * Reports whether every declared strike can use this reader's exact `'png '` and `'dupe'`
      * route.
@@ -226,8 +260,8 @@ public object SbixReader {
         checkedRangeEnd(SBIT_HEADER_BASE_LENGTH.toLong(), strikeCount * STRIKE_OFFSET_LENGTH, sbixTable.size)
             ?: return invalid("font.sbix.truncated", "sbix strike offsets are truncated.", SBIT_TABLE)
 
-        var selectedOffset: Long? = null
-        var selectedPpem = 0
+        val strikeOffsets = LongArray(strikeCount.toInt())
+        val strikes = ArrayList<BitmapStrike>(strikeCount.toInt())
         repeat(strikeCount.toInt()) { index ->
             val strikeOffset = readUInt32(sbixTable, SBIT_HEADER_BASE_LENGTH + index * STRIKE_OFFSET_LENGTH)?.toLong()
                 ?: return invalid("font.sbix.truncated", "sbix strike offset is truncated.", SBIT_TABLE)
@@ -237,15 +271,18 @@ public object SbixReader {
             val ppem = readUInt16(sbixTable, strikeOffset.toInt())?.toInt()
                 ?: return invalid("font.sbix.truncated", "sbix strike header is truncated.", SBIT_TABLE)
             if (ppem == 0) return invalid("font.sbix.invalid-strike", "sbix strike ppem must be positive.", SBIT_TABLE)
-            if (BitmapStrike(ppem, ppem, SBIT_BIT_DEPTH) == profile.strike) {
-                if (selectedOffset != null) {
-                    return invalid("font.sbix.duplicate-strike", "sbix declares the requested strike more than once.", SBIT_TABLE)
-                }
-                selectedOffset = strikeOffset
-                selectedPpem = ppem
-            }
+            strikeOffsets[index] = strikeOffset
+            strikes += BitmapStrike(ppem, ppem, SBIT_BIT_DEPTH)
         }
-        val strikeOffset = selectedOffset ?: return unsupported("The exact requested bitmap strike is unavailable.")
+        val selectedIndex = selectBitmapStrikeIndex(strikes, profile.strike, profile.strikeSelection)
+        if (selectedIndex == -2) {
+            return invalid("font.sbix.duplicate-strike", "sbix declares the requested strike more than once.", SBIT_TABLE)
+        }
+        if (selectedIndex < 0) {
+            return unsupported("The exact requested bitmap strike is unavailable.")
+        }
+        val strikeOffset = strikeOffsets[selectedIndex]
+        val selectedPpem = strikes[selectedIndex].pixelsPerEmX
         return readStrike(sbixTable, glyphCount, unitsPerEm, advanceDesignUnits, profile, strikeOffset, selectedPpem)
     }
 
