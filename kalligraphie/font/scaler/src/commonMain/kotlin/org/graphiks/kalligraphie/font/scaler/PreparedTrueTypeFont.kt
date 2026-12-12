@@ -302,6 +302,14 @@ public class PreparedTrueTypeFont internal constructor(
             is FontOperationResult.Cancelled -> result
         }
 
+    /** Resolves a batch of Unicode scalar values to raw glyph identifiers without rescanning `cmap`. */
+    public fun resolveGlyphIds(codePoints: IntArray): FontOperationResult<IntArray> =
+        when (val result = cmapResult) {
+            is FontOperationResult.Success -> result.value.resolveGlyphIds(codePoints)
+            is FontOperationResult.Failure -> result
+            is FontOperationResult.Cancelled -> result
+        }
+
     /**
      * Resolves one declared Unicode variation sequence without rescanning the face's `cmap` table.
      *

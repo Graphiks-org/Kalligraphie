@@ -658,6 +658,27 @@ public interface FontInstance {
         unsupportedContractOperation("This font instance does not support glyph resolution.")
 
     /**
+     * Resolves an array of Unicode scalar values to raw glyph identifiers in one pass.
+     *
+     * Every element of [codePoints] must be a valid Unicode scalar value; any invalid scalar
+     * returns a typed [FontOperationResult.Failure] with no partial result. Missing mappings
+     * resolve to glyph identifier `0`. The returned [IntArray] has the same length as [codePoints]
+     * and is owned by the caller.
+     */
+    public fun resolveGlyphs(codePoints: IntArray): FontOperationResult<IntArray> {
+        if (codePoints.isEmpty()) return FontOperationResult.Success(IntArray(0))
+        val out = IntArray(codePoints.size)
+        for (index in codePoints.indices) {
+            when (val resolved = resolveGlyph(codePoints[index])) {
+                is FontOperationResult.Success -> out[index] = resolved.value.glyphId.value
+                is FontOperationResult.Failure -> return resolved
+                is FontOperationResult.Cancelled -> return resolved
+            }
+        }
+        return FontOperationResult.Success(out)
+    }
+
+    /**
      * Resolves one Unicode variation sequence to the glyph selected by this instance.
      *
      * [codePoint] is the base Unicode scalar and [variationSelector] must be a standard or

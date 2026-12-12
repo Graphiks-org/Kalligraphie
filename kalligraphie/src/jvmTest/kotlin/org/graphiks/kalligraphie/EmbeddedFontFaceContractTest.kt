@@ -109,6 +109,47 @@ class EmbeddedFontFaceContractTest {
         assertEquals(1366, metrics.advanceWidthDesignUnits)
     }
 
+    @Test
+    fun resolvesBatchCodePointsIdenticallyToSingleResolveGlyph() {
+        val catalog = assertIs<FontOperationResult.Success<FontCatalogSnapshot>>(
+            Kalligraphie.embedded(fixtureBytes(), FontSourceProvenance("Liberation Sans Regular")),
+        ).value
+        val face = assertIs<FontOperationResult.Success<FontFace>>(
+            catalog.resolveFace(catalog.faces.single().id, FontAccessRequirementsSnapshot.layoutOnly()),
+        ).value
+        val instance = assertIs<FontOperationResult.Success<FontInstance>>(
+            face.instantiate(FontInstanceDescriptor(LayoutUnit(16f))),
+        ).value
+
+        val empty = assertIs<FontOperationResult.Success<IntArray>>(instance.resolveGlyphs(intArrayOf())).value
+        assertEquals(0, empty.size)
+
+        val codePoints = intArrayOf(0x41, 0x65, 0x00E9, 0xE001, 0x1F600, 0x30)
+        val batch = assertIs<FontOperationResult.Success<IntArray>>(instance.resolveGlyphs(codePoints)).value
+        val expected = IntArray(codePoints.size) { idx ->
+            assertIs<FontOperationResult.Success<GlyphResolution>>(instance.resolveGlyph(codePoints[idx])).value.glyphId.value
+        }
+        assertContentEquals(expected, batch)
+    }
+
+    @Test
+    fun rejectsInvalidUnicodeScalarsInBatchResolveGlyphs() {
+        val catalog = assertIs<FontOperationResult.Success<FontCatalogSnapshot>>(
+            Kalligraphie.embedded(fixtureBytes(), FontSourceProvenance("Liberation Sans Regular")),
+        ).value
+        val face = assertIs<FontOperationResult.Success<FontFace>>(
+            catalog.resolveFace(catalog.faces.single().id, FontAccessRequirementsSnapshot.layoutOnly()),
+        ).value
+        val instance = assertIs<FontOperationResult.Success<FontInstance>>(
+            face.instantiate(FontInstanceDescriptor(LayoutUnit(16f))),
+        ).value
+
+        assertIs<FontOperationResult.Failure>(instance.resolveGlyphs(intArrayOf(0x41, 0xD800, 0x42)))
+        assertIs<FontOperationResult.Failure>(instance.resolveGlyphs(intArrayOf(0xDFFF)))
+        assertIs<FontOperationResult.Failure>(instance.resolveGlyphs(intArrayOf(-1)))
+        assertIs<FontOperationResult.Failure>(instance.resolveGlyphs(intArrayOf(0x110000)))
+    }
+
     private fun fixtureBytes(path: String = "/fonts/liberation/LiberationSans-Regular.ttf"): ByteArray =
         checkNotNull(javaClass.getResourceAsStream(path)) {
             "fixture font resource $path is missing"

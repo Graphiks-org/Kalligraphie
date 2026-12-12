@@ -723,6 +723,20 @@ internal class UnicodeCmapLookup internal constructor(
         }
     }
 
+    /** Resolves a batch of Unicode scalar values into raw glyph IDs without per-glyph result allocation. */
+    internal fun resolveGlyphIds(codePoints: IntArray): FontOperationResult<IntArray> {
+        if (codePoints.isEmpty()) return FontOperationResult.Success(IntArray(0))
+        val out = IntArray(codePoints.size)
+        for (index in codePoints.indices) {
+            val codePoint = codePoints[index]
+            if (!codePoint.isUnicodeScalar()) {
+                return failure(FontError.InvalidFontData("Code point is outside the Unicode scalar range.", CMAP_LOCATION))
+            }
+            out[index] = baseGlyphIdFor(codePoint)
+        }
+        return FontOperationResult.Success(out)
+    }
+
     /** Resolves one declared base-and-selector pair without rescanning the validated `cmap`. */
     internal fun resolveGlyphId(codePoint: Int, variationSelector: Int): FontOperationResult<GlyphLookupResult> {
         if (!codePoint.isUnicodeScalar() || !variationSelector.isVariationSelector()) {
