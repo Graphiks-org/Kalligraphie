@@ -78,6 +78,66 @@ class KernReaderTest {
             b.u16(4, 0); b.u16(6, 50); b.u16(8, 0x0001) // length = 50 > remaining
         }
         assertIs<FontError.InvalidFontData>(assertIs<FontOperationResult.Failure>(KernReader.read(truncSub)).error)
+
+        // Apple v1.0 truncated header (6 bytes, starts with 0x00010000) reports truncated v1 header.
+        val truncAppleV1 = byteArrayOf(0, 1, 0, 0, 0, 0)
+        val appleFail = assertIs<FontOperationResult.Failure>(KernReader.read(truncAppleV1))
+        assertIs<FontError.InvalidFontData>(appleFail.error)
+        assertEquals("kern v1 header is truncated.", appleFail.error.message)
+    }
+
+    @Test
+    fun doesNotDoubleAccumulateDuplicatePairsWithinOneSubtableAndHandlesHighGlyphIds() {
+        // Duplicate key (1, 2) within the SAME additive subtable must contribute once (first entry), not sum onto itself.
+        val dupSub = ByteArray(6 + 8 + 3 * 6).also { b ->
+            b.u16(0, 0); b.u16(2, b.size); b.u16(4, 0x0001); b.u16(6, 3)
+            b.u16(14, 1); b.u16(16, 2); b.u16(18, (-50) and 0xFFFF)
+            b.u16(20, 1); b.u16(22, 2); b.u16(24, (-10) and 0xFFFF)
+            b.u16(26, 0x9000); b.u16(28, 0xA000); b.u16(30, (-25) and 0xFFFF)
+        }
+        val kern = assertIs<FontOperationResult.Success<KernTableData>>(KernReader.read(otKernTable(listOf(dupSub)))).value
+        assertEquals(-50, kern.adjustment(1, 2))
+        assertEquals(-25, kern.adjustment(0x9000, 0xA000))
+    }
+
+    @Test
+    fun decodesOpenTypeV0SubtableExceedingUint16LengthWraparound() {
+        // 11 000 pairs -> 14 + 66 000 = 66 014 bytes; uint16 length wraps to 66 014 & 0xFFFF = 478.
+        val nPairs = 11_000
+        val realLen = 14 + nPairs * 6
+        val sub = ByteArray(realLen).also { b ->
+            b.u16(0, 0)
+            b.u16(2, realLen and 0xFFFF) // wrapped uint16 length
+            b.u16(4, 0x0001)
+            b.u16(6, nPairs)
+            for (i in 0 until nPairs) {
+                val at = 14 + i * 6
+                b.u16(at, 1)
+                b.u16(at + 2, i + 1)
+                b.u16(at + 4, (if (i == nPairs - 1) -77 else -1) and 0xFFFF)
+            }
+        }
+        val kern = assertIs<FontOperationResult.Success<KernTableData>>(KernReader.read(otKernTable(listOf(sub)))).value
+        assertEquals(-1, kern.adjustment(1, 1))
+        assertEquals(-77, kern.adjustment(1, nPairs))
+    }
+
+    @Test
+    fun ignoresAppleV1SubtablesWithNonZeroTupleIndexOrVariationAndEmptySubtables() {
+        // Apple v1 subtable with coverage=0x0000 (horizontal format 0) but tupleIndex=1 (variation) must be ignored.
+        val tupleSub = appleFormat0Subtable(coverage = 0x0000, pairs = listOf(Triple(1, 2, -99))).also { b ->
+            b.u16(6, 1) // tupleIndex = 1
+        }
+        val variationSub = appleFormat0Subtable(coverage = 0x2000, pairs = listOf(Triple(1, 2, -88)))
+        val emptyV0 = otKernTable(emptyList())
+        val emptyV1 = appleKernTable(emptyList())
+        val zeroPairsSub = otFormat0Subtable(coverage = 0x0001, pairs = emptyList())
+        val minSub = otFormat0Subtable(coverage = 0x0003, pairs = listOf(Triple(1, 2, -55))) // minimum bit 0x0002
+
+        assertEquals(0, assertIs<FontOperationResult.Success<KernTableData>>(KernReader.read(appleKernTable(listOf(tupleSub, variationSub)))).value.adjustment(1, 2))
+        assertEquals(0, assertIs<FontOperationResult.Success<KernTableData>>(KernReader.read(emptyV0)).value.pairCount)
+        assertEquals(0, assertIs<FontOperationResult.Success<KernTableData>>(KernReader.read(emptyV1)).value.pairCount)
+        assertEquals(0, assertIs<FontOperationResult.Success<KernTableData>>(KernReader.read(otKernTable(listOf(zeroPairsSub, minSub)))).value.adjustment(1, 2))
     }
 }
 

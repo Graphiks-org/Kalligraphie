@@ -43,15 +43,14 @@ internal object FontMetricsReader {
         val typoAscender = os2?.takeIf { it.size >= OS2_TYPO_END }?.let { readInt16(it, OS2_TYPO_ASCENDER_OFFSET) }
         val typoDescender = os2?.takeIf { it.size >= OS2_TYPO_END }?.let { readInt16(it, OS2_TYPO_DESCENDER_OFFSET) }
         val typoLineGap = os2?.takeIf { it.size >= OS2_TYPO_END }?.let { readInt16(it, OS2_TYPO_LINE_GAP_OFFSET) }
-        val useTypoMetrics = os2?.takeIf { it.size >= OS2_FS_SELECTION_END }
-            ?.let { ((readUInt16(it, OS2_FS_SELECTION_OFFSET)?.toInt() ?: 0) and OS2_USE_TYPO_METRICS_MASK) != 0 }
-            ?: false
+        val useTypoMetrics = os2 != null && os2Version != null && os2Version >= 4 && os2.size >= OS2_TYPO_END &&
+            (((readUInt16(os2, OS2_FS_SELECTION_OFFSET)?.toInt() ?: 0) and OS2_USE_TYPO_METRICS_MASK) != 0)
         val avgCharWidth = os2?.takeIf { it.size >= OS2_AVG_CHAR_WIDTH_END }
             ?.let { readInt16(it, OS2_AVG_CHAR_WIDTH_OFFSET) } ?: 0
 
-        val hasStrikeout = os2 != null && os2.size >= OS2_STRIKEOUT_END
-        val strikeoutSize = if (hasStrikeout) readInt16(os2, OS2_STRIKEOUT_SIZE_OFFSET) ?: 0 else 0
-        val strikeoutPosition = if (hasStrikeout) readInt16(os2, OS2_STRIKEOUT_POSITION_OFFSET) ?: 0 else 0
+        val hasOs2Strikeout = os2 != null && os2.size >= OS2_STRIKEOUT_END
+        val strikeoutSize = if (hasOs2Strikeout) readInt16(os2, OS2_STRIKEOUT_SIZE_OFFSET) ?: 0 else 0
+        val strikeoutPosition = if (hasOs2Strikeout) readInt16(os2, OS2_STRIKEOUT_POSITION_OFFSET) ?: 0 else 0
 
         val ascender = typoAscender ?: hheaAsc ?: 0
         val descender = typoDescender ?: hheaDesc ?: 0
@@ -61,9 +60,9 @@ internal object FontMetricsReader {
         val xHeight = if (hasVerticalMetrics) readInt16(os2, OS2_X_HEIGHT_OFFSET) ?: 0 else 0
         val capHeight = if (hasVerticalMetrics) readInt16(os2, OS2_CAP_HEIGHT_OFFSET) ?: 0 else 0
 
-        val hasUnderline = post != null && post.size >= POST_UNDERLINE_END
-        val underlinePosition = if (hasUnderline) readInt16(post, POST_UNDERLINE_POSITION_OFFSET) ?: 0 else 0
-        val underlineThickness = if (hasUnderline) readInt16(post, POST_UNDERLINE_THICKNESS_OFFSET) ?: 0 else 0
+        val hasPostUnderline = post != null && post.size >= POST_UNDERLINE_END
+        val underlinePosition = if (hasPostUnderline) readInt16(post, POST_UNDERLINE_POSITION_OFFSET) ?: 0 else 0
+        val underlineThickness = if (hasPostUnderline) readInt16(post, POST_UNDERLINE_THICKNESS_OFFSET) ?: 0 else 0
 
         val bounds = parseHeadBounds(head)
 
@@ -71,26 +70,39 @@ internal object FontMetricsReader {
         val descDelta = delta(mvar, MvarValueTags.HORIZONTAL_DESCENDER, orderedAxes)
         val gapDelta = delta(mvar, MvarValueTags.HORIZONTAL_LINE_GAP, orderedAxes)
 
+        val effectiveUnderlinePos = if (hasPostUnderline) {
+            (underlinePosition + delta(mvar, MvarValueTags.UNDERLINE_OFFSET, orderedAxes)).toFloat()
+        } else 0f
+        val effectiveUnderlineThick = if (hasPostUnderline) {
+            (underlineThickness + delta(mvar, MvarValueTags.UNDERLINE_SIZE, orderedAxes)).toFloat()
+        } else 0f
+        val effectiveStrikeoutPos = if (hasOs2Strikeout) {
+            (strikeoutPosition + delta(mvar, MvarValueTags.STRIKEOUT_OFFSET, orderedAxes)).toFloat()
+        } else 0f
+        val effectiveStrikeoutThick = if (hasOs2Strikeout) {
+            (strikeoutSize + delta(mvar, MvarValueTags.STRIKEOUT_SIZE, orderedAxes)).toFloat()
+        } else 0f
+
         return FontOperationResult.Success(
             FontMetrics(
                 ascender = (ascender + ascDelta).toFloat(),
                 descender = (descender + descDelta).toFloat(),
                 lineGap = (lineGap + gapDelta).toFloat(),
-                underlinePosition = (underlinePosition + delta(mvar, MvarValueTags.UNDERLINE_OFFSET, orderedAxes)).toFloat(),
-                underlineThickness = (underlineThickness + delta(mvar, MvarValueTags.UNDERLINE_SIZE, orderedAxes)).toFloat(),
+                underlinePosition = effectiveUnderlinePos,
+                underlineThickness = effectiveUnderlineThick,
                 xHeight = (xHeight + delta(mvar, MvarValueTags.X_HEIGHT, orderedAxes)).toFloat(),
                 capHeight = (capHeight + delta(mvar, MvarValueTags.CAP_HEIGHT, orderedAxes)).toFloat(),
-                hheaAscender = (hheaAsc ?: ascender).toFloat(),
-                hheaDescender = (hheaDesc ?: descender).toFloat(),
-                hheaLineGap = (hheaGap ?: lineGap).toFloat(),
+                hheaAscender = ((hheaAsc ?: ascender) + ascDelta).toFloat(),
+                hheaDescender = ((hheaDesc ?: descender) + descDelta).toFloat(),
+                hheaLineGap = ((hheaGap ?: lineGap) + gapDelta).toFloat(),
                 useTypoMetrics = useTypoMetrics,
                 bounds = bounds,
                 avgCharWidth = avgCharWidth.toFloat(),
                 maxCharWidth = maxCharWidth.toFloat(),
-                strikeoutPosition = (strikeoutPosition + delta(mvar, MvarValueTags.STRIKEOUT_OFFSET, orderedAxes)).toFloat(),
-                strikeoutThickness = (strikeoutSize + delta(mvar, MvarValueTags.STRIKEOUT_SIZE, orderedAxes)).toFloat(),
-                hasUnderlineMetrics = hasUnderline,
-                hasStrikeoutMetrics = hasStrikeout,
+                strikeoutPosition = effectiveStrikeoutPos,
+                strikeoutThickness = effectiveStrikeoutThick,
+                hasUnderlineMetrics = hasPostUnderline && effectiveUnderlineThick > 0f,
+                hasStrikeoutMetrics = hasOs2Strikeout && effectiveStrikeoutThick > 0f,
             ),
         )
     }

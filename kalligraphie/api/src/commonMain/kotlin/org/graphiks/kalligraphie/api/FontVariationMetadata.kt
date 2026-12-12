@@ -57,17 +57,17 @@ public data class FontNamedInstance(
  * @property underlineThickness underline stroke thickness in design units.
  * @property xHeight x-height of the font in design units.
  * @property capHeight cap height of the font in design units.
- * @property hheaAscender ascender from `hhea` in design units (defaults to [ascender]).
- * @property hheaDescender descender from `hhea` in design units (defaults to [descender]).
- * @property hheaLineGap line gap from `hhea` in design units (defaults to [lineGap]).
- * @property useTypoMetrics whether `OS/2.fsSelection` sets `USE_TYPO_METRICS` (bit 7).
+ * @property hheaAscender ascender from `hhea` (plus `MVAR` `hasc` delta) in design units (defaults to [ascender]).
+ * @property hheaDescender descender from `hhea` (plus `MVAR` `hdsc` delta) in design units (defaults to [descender]).
+ * @property hheaLineGap line gap from `hhea` (plus `MVAR` `hlgp` delta) in design units (defaults to [lineGap]).
+ * @property useTypoMetrics whether `OS/2` version >= 4 sets `USE_TYPO_METRICS` (bit 7) and provides `sTypo*` fields.
  * @property bounds font-wide bounding box from `head` (`xMin`, `yMin`, `xMax`, `yMax`) in design units.
  * @property avgCharWidth average character width from `OS/2.xAvgCharWidth` in design units.
  * @property maxCharWidth maximum advance width from `hhea.advanceWidthMax` in design units.
- * @property strikeoutPosition strikeout offset from the baseline in design units (`OS/2` + `MVAR`).
- * @property strikeoutThickness strikeout stroke thickness in design units (`OS/2` + `MVAR`).
- * @property hasUnderlineMetrics whether the face published usable `post` underline metrics.
- * @property hasStrikeoutMetrics whether the face published usable `OS/2` strikeout metrics.
+ * @property strikeoutPosition strikeout offset from the baseline in design units (`OS/2` + `MVAR`, `0` if `OS/2` absent).
+ * @property strikeoutThickness strikeout stroke thickness in design units (`OS/2` + `MVAR`, `0` if `OS/2` absent).
+ * @property hasUnderlineMetrics whether `post` published usable underline metrics (table present and effective thickness > 0).
+ * @property hasStrikeoutMetrics whether `OS/2` published usable strikeout metrics (table present and effective thickness > 0).
  */
 public data class FontMetrics(
     public val ascender: Float,

@@ -125,6 +125,75 @@ class FontMetricsReaderTest {
         assertEquals(325f, metrics.strikeoutPosition)
         assertEquals(64f, metrics.strikeoutThickness)
     }
+
+    @Test
+    fun appliesMvarHorizontalDeltasConsistentlyToHheaAndBlocksMvarLeakWhenBaseTableIsAbsent() {
+        // OS/2 absent + post absent + MVAR declares hasc/undo/stro -> hheaAscender matches ascender + MVAR,
+        // while underline/strikeout remain 0 with has*Metrics == false (no MVAR leak onto missing base tables).
+        val bytes = metricsFont(
+            hheaAscender = 800,
+            hheaDescender = -200,
+            hheaLineGap = 10,
+            includeOs2 = false,
+            includePost = false,
+        )
+        val parsed = assertIs<FontOperationResult.Success<ParsedTrueTypeFont>>(
+            SfntReader.readMetadata(FontSource(bytes, FontSourceProvenance("mvar-hhea.ttf"))),
+        ).value
+        val mvarTable = buildSingleAxisMvar(
+            listOf(
+                MvarValueTags.HORIZONTAL_ASCENDER to 40,
+                MvarValueTags.HORIZONTAL_DESCENDER to -15,
+                MvarValueTags.HORIZONTAL_LINE_GAP to 5,
+                MvarValueTags.UNDERLINE_OFFSET to -20,
+                MvarValueTags.UNDERLINE_SIZE to 30,
+                MvarValueTags.STRIKEOUT_OFFSET to 50,
+                MvarValueTags.STRIKEOUT_SIZE to 20,
+            ),
+        )
+        val mvar = assertIs<FontOperationResult.Success<MvarData>>(MvarReader.read(mvarTable, expectedAxisCount = 1)).value
+        val metrics = assertIs<FontOperationResult.Success<FontMetrics>>(
+            FontMetricsReader.read(bytes, parsed, mvar = mvar, orderedAxes = listOf(1.0)),
+        ).value
+
+        assertEquals(840f, metrics.ascender)
+        assertEquals(840f, metrics.hheaAscender)
+        assertEquals(-215f, metrics.descender)
+        assertEquals(-215f, metrics.hheaDescender)
+        assertEquals(15f, metrics.lineGap)
+        assertEquals(15f, metrics.hheaLineGap)
+        assertFalse(metrics.hasUnderlineMetrics)
+        assertEquals(0f, metrics.underlinePosition)
+        assertEquals(0f, metrics.underlineThickness)
+        assertFalse(metrics.hasStrikeoutMetrics)
+        assertEquals(0f, metrics.strikeoutPosition)
+        assertEquals(0f, metrics.strikeoutThickness)
+    }
+
+    @Test
+    fun requiresOs2Version4ForUseTypoMetricsAndValidThicknessForUnderlineAndStrikeoutFlags() {
+        // OS/2 v3 with bit 7 set must NOT enable useTypoMetrics; zero thicknesses clear usable flags; inverted head bounds collapse to zero.
+        val bytes = metricsFont(
+            os2Version = 3,
+            os2FsSelection = 0x0080,
+            os2StrikeoutSize = 0,
+            os2StrikeoutPosition = 0,
+            postUnderlinePosition = 0,
+            postUnderlineThickness = 0,
+            invertedHeadBounds = true,
+        )
+        val parsed = assertIs<FontOperationResult.Success<ParsedTrueTypeFont>>(
+            SfntReader.readMetadata(FontSource(bytes, FontSourceProvenance("os2-v3-zero-thick.ttf"))),
+        ).value
+        val metrics = assertIs<FontOperationResult.Success<FontMetrics>>(
+            FontMetricsReader.read(bytes, parsed, mvar = null, orderedAxes = emptyList()),
+        ).value
+
+        assertFalse(metrics.useTypoMetrics)
+        assertFalse(metrics.hasUnderlineMetrics)
+        assertFalse(metrics.hasStrikeoutMetrics)
+        assertEquals(DesignBounds(0, 0, 0, 0), metrics.bounds)
+    }
 }
 
 private fun buildSingleAxisMvar(tagDeltas: List<Pair<String, Int>>): ByteArray {
@@ -179,11 +248,13 @@ private fun buildSingleAxisMvar(tagDeltas: List<Pair<String, Int>>): ByteArray {
 
 private fun metricsFont(
     headBounds: DesignBounds = DesignBounds(0, 0, 1000, 1000),
+    invertedHeadBounds: Boolean = false,
     hheaAscender: Int = 900,
     hheaDescender: Int = -200,
     hheaLineGap: Int = 0,
     hheaAdvanceWidthMax: Int = 1000,
     includeOs2: Boolean = true,
+    os2Version: Int = 4,
     os2AvgCharWidth: Int = 500,
     os2StrikeoutSize: Int = 50,
     os2StrikeoutPosition: Int = 250,
@@ -199,9 +270,9 @@ private fun metricsFont(
 ): ByteArray {
     val head = ByteArray(54).also { b ->
         b.putU16(18, 1000)
-        b.putU16(36, headBounds.minX and 0xFFFF)
+        b.putU16(36, (if (invertedHeadBounds) 500 else headBounds.minX) and 0xFFFF)
         b.putU16(38, headBounds.minY and 0xFFFF)
-        b.putU16(40, headBounds.maxX and 0xFFFF)
+        b.putU16(40, (if (invertedHeadBounds) 100 else headBounds.maxX) and 0xFFFF)
         b.putU16(42, headBounds.maxY and 0xFFFF)
     }
     val hhea = ByteArray(36).also { b ->
@@ -230,7 +301,7 @@ private fun metricsFont(
     )
     if (includeOs2) {
         tables["OS/2"] = ByteArray(96).also { b ->
-            b.putU16(0, 4) // version 4
+            b.putU16(0, os2Version)
             b.putU16(2, os2AvgCharWidth and 0xFFFF)
             b.putU16(4, 400)
             b.putU16(6, 5)

@@ -105,9 +105,70 @@ class OpticalSizePolicyTest {
                 listOf(FontAxisCoordinate("opsz", -1f), FontAxisCoordinate("wght", 0.5f)),
                 combinedNorm.key.geometry.normalizedAxes,
             )
+
+            // AUTO key equals explicit opsz key at the same size, and detached assets preserve opsz.
+            val explicit17 = success(
+                face.instantiate(
+                    FontInstanceDescriptor(
+                        layoutSize = LayoutUnit(17f),
+                        variation = FontVariationCoordinates(listOf(FontVariationCoordinate("opsz", 17f))),
+                        opticalSizePolicy = OpticalSizePolicy.NONE,
+                    ),
+                ),
+            )
+            val auto17 = success(face.instantiate(FontInstanceDescriptor(LayoutUnit(17f), opticalSizePolicy = OpticalSizePolicy.AUTO)))
+            assertEquals(explicit17.key, auto17.key)
+            val asset = success(auto17.acquireRenderAsset(resolver, FontRenderVariantKey.default, req))
+            val detached = success(asset.detach())
+            try {
+                val out1 = assertIs<GlyphRepresentation.Outline>(success(detached.resolveGlyph(FontGlyphRequest(GlyphId(1))))).outline
+                assertEquals(masterX + 100.0, assertIs<GlyphOutlineCommand.MoveTo>(out1.contours.first().commands.first()).x)
+            } finally {
+                detached.close()
+                asset.close()
+            }
+
+            // AUTO clamps above maxValue (500 pt -> opsz 256 -> normalized 0.0) without axis-clamped diagnostic.
+            val auto500 = assertIs<FontOperationResult.Success<org.graphiks.kalligraphie.api.FontInstance>>(
+                face.instantiate(FontInstanceDescriptor(LayoutUnit(500f), opticalSizePolicy = OpticalSizePolicy.AUTO)),
+            )
+            assertTrue(auto500.diagnostics.none { it.code == "font.variation.axis-clamped" })
+            assertEquals(listOf(FontAxisCoordinate("opsz", 0f)), auto500.value.key.geometry.normalizedAxes)
+
+            // AUTO + ambiguous request (both variation and normalizedAxes) still fails with ambiguous-request.
+            val ambiguous = assertIs<FontOperationResult.Failure>(
+                face.instantiate(
+                    FontInstanceDescriptor(
+                        layoutSize = LayoutUnit(17f),
+                        geometry = FontGeometryParameters(normalizedAxes = listOf(FontAxisCoordinate("wght", 0.5f))),
+                        variation = FontVariationCoordinates(listOf(FontVariationCoordinate("wght", 500f))),
+                        opticalSizePolicy = OpticalSizePolicy.AUTO,
+                    ),
+                ),
+            )
+            assertEquals("font.variation.ambiguous-request", ambiguous.error.code)
         } finally {
             resolver.close()
         }
+    }
+
+    @Test
+    fun autoOpticalSizePropagatesMalformedFvarFailureAndIsNoOpOnVariableFontWithoutOpsz() {
+        // Variable font with wght only (no opsz) stays at default axes under AUTO.
+        val notoBytes = checkNotNull(javaClass.getResourceAsStream("/fonts/noto-sans-jp/NotoSansJP-VerticalFixture.ttf")).use { it.readBytes() }
+        val notoCatalog = success(Kalligraphie.embedded(notoBytes, FontSourceProvenance("NotoSansJP")))
+        val notoFace = success(notoCatalog.resolveFace(notoCatalog.faces.single().id, FontAccessRequirementsSnapshot.layoutOnly()))
+        val notoInst = success(notoFace.instantiate(FontInstanceDescriptor(LayoutUnit(12f), opticalSizePolicy = OpticalSizePolicy.AUTO)))
+        assertEquals(emptyList(), notoInst.key.geometry.normalizedAxes)
+
+        // Malformed fvar table must fail under AUTO instead of silently falling back to NONE.
+        val malformed = syntheticOpszFont(corruptFvar = true)
+        val badCatalog = success(Kalligraphie.embedded(malformed, FontSourceProvenance("corrupt-fvar.ttf")))
+        val badFace = success(badCatalog.resolveFace(badCatalog.faces.single().id, FontAccessRequirementsSnapshot.layoutOnly()))
+        val badResult = assertIs<FontOperationResult.Failure>(
+            badFace.instantiate(FontInstanceDescriptor(LayoutUnit(12f), opticalSizePolicy = OpticalSizePolicy.AUTO)),
+        )
+        assertTrue(badResult.error.code.startsWith("font.variation."), "unexpected error code: ${badResult.error.code}")
     }
 
     @Test
@@ -181,7 +242,7 @@ class OpticalSizePolicyTest {
  * - wght: [400..400..700]
  * Glyph 1 is a 3-point triangle starting at (100, 0); gvar adds +100 to X of all 3 points at opsz = -1.0.
  */
-private fun syntheticOpszFont(): ByteArray {
+private fun syntheticOpszFont(corruptFvar: Boolean = false): ByteArray {
     // Glyph 0 empty, Glyph 1 simple triangle: (100,0) -> (200,0) -> (150,200)
     // Simple glyph: numberOfContours=1, xMin=100, yMin=0, xMax=200, yMax=200, endPts=[2], instrLen=0,
     // flags=[0x01, 0x01, 0x01] (on-curve, 16-bit deltas), x=[100, 100, -50], y=[0, 0, 200]
@@ -230,12 +291,16 @@ private fun syntheticOpszFont(): ByteArray {
         fam.copyInto(n, strOff); sty.copyInto(n, strOff + fam.size)
     }
     // fvar: 2 axes (opsz [17..256..256], wght [400..400..700]), 0 instances
-    val fvar = ByteArray(16 + 2 * 20).also { f ->
-        f.u16(0, 1); f.u16(4, 16); f.u16(6, 2); f.u16(8, 2); f.u16(10, 20); f.u16(12, 0); f.u16(14, 12)
-        // axis 0: opsz
-        f.tag(16, "opsz"); f.u32(20, 17 shl 16); f.u32(24, 256 shl 16); f.u32(28, 256 shl 16); f.u16(32, 0); f.u16(34, 256)
-        // axis 1: wght
-        f.tag(36, "wght"); f.u32(40, 400 shl 16); f.u32(44, 400 shl 16); f.u32(48, 700 shl 16); f.u16(52, 0); f.u16(54, 257)
+    val fvar = if (corruptFvar) {
+        ByteArray(16).also { it.u16(0, 99) } // unsupported/corrupt fvar version
+    } else {
+        ByteArray(16 + 2 * 20).also { f ->
+            f.u16(0, 1); f.u16(4, 16); f.u16(6, 2); f.u16(8, 2); f.u16(10, 20); f.u16(12, 0); f.u16(14, 12)
+            // axis 0: opsz
+            f.tag(16, "opsz"); f.u32(20, 17 shl 16); f.u32(24, 256 shl 16); f.u32(28, 256 shl 16); f.u16(32, 0); f.u16(34, 256)
+            // axis 1: wght
+            f.tag(36, "wght"); f.u32(40, 400 shl 16); f.u32(44, 400 shl 16); f.u32(48, 700 shl 16); f.u16(52, 0); f.u16(54, 257)
+        }
     }
     // gvar: 2 axes, 2 glyphs. Glyph 0 empty, Glyph 1 has 1 embedded-peak tuple at (-1.0, 0.0) shifting all 7 points (3 + 4 phantoms):
     // X deltas: +100 for points 0..2, 0 for 4 phantoms; Y deltas: all 0.
