@@ -116,16 +116,57 @@ public interface FontFace {
     public fun stat(): FontOperationResult<StatTable?> = FontOperationResult.Success(null)
 }
 
+/** Slant classification declared by a font face. */
+public enum class FontSlant {
+    /** Upright (roman) posture. */
+    UPRIGHT,
+
+    /** True italic posture. */
+    ITALIC,
+
+    /** Oblique (slanted) posture. */
+    OBLIQUE,
+}
+
+/**
+ * OpenType style classification derived from `OS/2` (with `head.macStyle` fallback).
+ *
+ * @param weight OpenType weight class in `1..1000` (400 = regular, 700 = bold).
+ * @param width OpenType width class in `1..9` (5 = normal/medium).
+ * @param slant posture classification (upright, italic, or oblique).
+ */
+public data class FontFaceStyle(
+    /** OpenType weight class in `1..1000`. */
+    public val weight: Int = 400,
+    /** OpenType width class in `1..9`. */
+    public val width: Int = 5,
+    /** Slant classification of the face. */
+    public val slant: FontSlant = FontSlant.UPRIGHT,
+) {
+    init {
+        require(weight in 1..1000) { "weight must be in 1..1000." }
+        require(width in 1..9) { "width must be in 1..9." }
+    }
+}
+
 /** Descriptive and structural metadata for a font face. */
 public data class FontFaceMetadata(
-    /** Family name declared by the font. */
+    /** Family name declared by the font (`name` ID 1). */
     public val familyName: String,
-    /** Style name declared by the font. */
+    /** Style name declared by the font (`name` ID 2). */
     public val styleName: String,
     /** Number of design units in one em. */
     public val unitsPerEm: Int,
     /** Number of glyphs addressable by the face. */
     public val glyphCount: Int,
+    /** Weight, width, and slant classification derived from `OS/2` and `head.macStyle`. */
+    public val style: FontFaceStyle = FontFaceStyle(),
+    /** Optional preferred typographic family name (`name` ID 16). */
+    public val typographicFamilyName: String? = null,
+    /** Optional preferred typographic subfamily name (`name` ID 17). */
+    public val typographicStyleName: String? = null,
+    /** Optional PostScript name (`name` ID 6). */
+    public val postScriptName: String? = null,
 ) {
     init {
         require(familyName.isNotBlank()) { "familyName must not be blank." }

@@ -61,4 +61,13 @@ class FontContractsImmutabilityTest {
             (outline.commands as MutableList<GlyphOutlineIR.Command>).clear()
         }
     }
+
+    @Test
+    fun fontFaceStyleRejectsOutOfRangeWeightAndWidth() {
+        assertEquals(FontFaceStyle(400, 5, FontSlant.UPRIGHT), FontFaceStyle())
+        assertFailsWith<IllegalArgumentException> { FontFaceStyle(weight = 0) }
+        assertFailsWith<IllegalArgumentException> { FontFaceStyle(weight = 1001) }
+        assertFailsWith<IllegalArgumentException> { FontFaceStyle(width = 0) }
+        assertFailsWith<IllegalArgumentException> { FontFaceStyle(width = 10) }
+    }
 }
