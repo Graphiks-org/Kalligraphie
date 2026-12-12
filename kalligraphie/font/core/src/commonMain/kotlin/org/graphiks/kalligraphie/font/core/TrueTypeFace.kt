@@ -24,8 +24,10 @@ import org.graphiks.kalligraphie.api.FontMetrics
 import org.graphiks.kalligraphie.api.FontNamedInstance
 import org.graphiks.kalligraphie.api.FontOperationResult
 import org.graphiks.kalligraphie.api.FontVariationAxis
+import org.graphiks.kalligraphie.api.FontVariationCoordinate
 import org.graphiks.kalligraphie.api.FontVariationCoordinates
 import org.graphiks.kalligraphie.api.LayoutUnit
+import org.graphiks.kalligraphie.api.OpticalSizePolicy
 import org.graphiks.kalligraphie.api.OpenTypeFontData
 import org.graphiks.kalligraphie.api.OpenTypeDataCopyEstimate
 import org.graphiks.kalligraphie.api.FontRenderAssetHandle
@@ -105,6 +107,18 @@ internal class TrueTypeFace(
         val variation = descriptor.variation
         val effectiveGeometry: FontGeometryParameters
         val successDiagnostics: List<FontDiagnostic>
+        val autoOpszCoord: FontVariationCoordinate? = if (descriptor.opticalSizePolicy == OpticalSizePolicy.AUTO) {
+            val opszAxis = variationAxes().firstOrNull { it.tag == "opsz" }
+            val explicitOpsz = (variation?.coordinates?.any { it.tag == "opsz" } == true) ||
+                descriptor.geometry.normalizedAxes.any { it.tag == "opsz" }
+            if (opszAxis != null && !explicitOpsz) {
+                FontVariationCoordinate("opsz", descriptor.layoutSize.value.coerceIn(opszAxis.minValue, opszAxis.maxValue))
+            } else {
+                null
+            }
+        } else {
+            null
+        }
         if (variation != null && variation.coordinates.isNotEmpty()) {
             if (descriptor.geometry.normalizedAxes.isNotEmpty()) {
                 return failure(
@@ -115,10 +129,28 @@ internal class TrueTypeFace(
                     ),
                 )
             }
-            when (val normalized = normalize(variation)) {
+            val effectiveVariation = if (autoOpszCoord != null) {
+                FontVariationCoordinates(variation.coordinates + autoOpszCoord)
+            } else {
+                variation
+            }
+            when (val normalized = normalize(effectiveVariation)) {
                 is FontOperationResult.Success -> {
                     effectiveGeometry = FontGeometryParameters(
                         normalizedAxes = normalized.value,
+                        syntheticBold = descriptor.geometry.syntheticBold,
+                        syntheticItalic = descriptor.geometry.syntheticItalic,
+                    )
+                    successDiagnostics = normalized.diagnostics
+                }
+                is FontOperationResult.Failure -> return normalized
+                is FontOperationResult.Cancelled -> return normalized
+            }
+        } else if (autoOpszCoord != null) {
+            when (val normalized = normalize(FontVariationCoordinates(listOf(autoOpszCoord)))) {
+                is FontOperationResult.Success -> {
+                    effectiveGeometry = FontGeometryParameters(
+                        normalizedAxes = descriptor.geometry.normalizedAxes + normalized.value,
                         syntheticBold = descriptor.geometry.syntheticBold,
                         syntheticItalic = descriptor.geometry.syntheticItalic,
                     )
@@ -146,7 +178,7 @@ internal class TrueTypeFace(
         return FontOperationResult.Success(
             TrueTypeFontInstance(
                 key = instanceKey(descriptor.layoutSize, effectiveGeometry),
-                descriptor = descriptor.copy(variation = null, geometry = effectiveGeometry),
+                descriptor = descriptor.copy(variation = null, geometry = effectiveGeometry, opticalSizePolicy = OpticalSizePolicy.NONE),
                 resource = resource,
                 faceId = id,
                 generation = generation,
