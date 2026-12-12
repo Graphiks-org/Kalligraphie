@@ -307,6 +307,185 @@ class CmapReaderTest {
 
         assertIs<FontOperationResult.Failure>(result)
     }
+
+    @Test
+    fun toleratesOutOfBoundsIdRangeOffsetOnFormat4TerminalSentinelSegment() {
+        // Diwan Thuluth.ttf publishes a format 4 terminal segment 0xFFFF..0xFFFF whose non-zero
+        // idRangeOffset points two bytes past the end of the subtable.
+        val subtable = format4SubtableWithSentinelRangeOffset(
+            startCode = 0x41,
+            endCode = 0x41,
+            delta = 3 - 0x41,
+            sentinelRangeOffset = 2, // points right at subtable.size (2 bytes past last u16)
+        )
+        val lookup = assertIs<FontOperationResult.Success<UnicodeCmapLookup>>(
+            CmapReader.readUnicodeCmap(cmapTable(subtable), numGlyphs = 10),
+        ).value
+
+        assertEquals(3, assertIs<FontOperationResult.Success<GlyphLookupResult>>(lookup.resolveGlyphId(0x41)).value.glyphId.value)
+        assertEquals(0, assertIs<FontOperationResult.Success<GlyphLookupResult>>(lookup.resolveGlyphId(0xFFFF)).value.glyphId.value)
+    }
+
+    @Test
+    fun stillRejectsOutOfBoundsIdRangeOffsetOnNonTerminalFormat4Segment() {
+        val segCount = 2
+        val length = 16 + segCount * 8
+        val bytes = ByteArray(length)
+        bytes.writeUInt16(0, 4)
+        bytes.writeUInt16(2, length)
+        bytes.writeUInt16(6, segCount * 2)
+        bytes.writeUInt16(14, 0x0042)
+        bytes.writeUInt16(16, 0xFFFF)
+        bytes.writeUInt16(20, 0x0041)
+        bytes.writeUInt16(22, 0xFFFF)
+        bytes.writeInt16(24, 0)
+        bytes.writeInt16(26, 1)
+        bytes.writeUInt16(28, 4) // points at subtable.size -> out of bounds for non-terminal segment
+        bytes.writeUInt16(30, 0)
+
+        val result = CmapReader.readUnicodeCmap(
+            cmapTable(CmapSubtable(platformId = 3, encodingId = 1, bytes = bytes)),
+            numGlyphs = 10,
+        )
+        val failure = assertIs<FontOperationResult.Failure>(result)
+        assertIs<FontError.InvalidFontData>(failure.error)
+        assertEquals(FontDiagnosticLocation.Table("cmap"), failure.error.location)
+    }
+
+    @Test
+    fun decodesFormat6TrimmedTableSubtable() {
+        val unicodeSub = format6Subtable(platformId = 3, encodingId = 1, firstCode = 0x41, glyphIds = intArrayOf(4, 5, 6))
+        val lookup = assertIs<FontOperationResult.Success<UnicodeCmapLookup>>(
+            CmapReader.readUnicodeCmap(cmapTable(unicodeSub), numGlyphs = 10),
+        ).value
+        assertEquals(4, assertIs<FontOperationResult.Success<GlyphLookupResult>>(lookup.resolveGlyphId(0x41)).value.glyphId.value)
+        assertEquals(6, assertIs<FontOperationResult.Success<GlyphLookupResult>>(lookup.resolveGlyphId(0x43)).value.glyphId.value)
+        assertEquals(0, assertIs<FontOperationResult.Success<GlyphLookupResult>>(lookup.resolveGlyphId(0x44)).value.glyphId.value)
+
+        // Mac Roman (1, 0) format 6 fallback maps Unicode scalars through Mac Roman encoding.
+        val macSub = format6Subtable(platformId = 1, encodingId = 0, firstCode = 0x8E, glyphIds = intArrayOf(7))
+        val macLookup = assertIs<FontOperationResult.Success<UnicodeCmapLookup>>(
+            CmapReader.readUnicodeCmap(cmapTable(macSub), numGlyphs = 10),
+        ).value
+        assertEquals(7, assertIs<FontOperationResult.Success<GlyphLookupResult>>(macLookup.resolveGlyphId(0x00E9)).value.glyphId.value)
+
+        // Glyph ID out of range fails.
+        assertIs<FontOperationResult.Failure>(
+            CmapReader.readUnicodeCmap(cmapTable(unicodeSub), numGlyphs = 6),
+        )
+    }
+
+    @Test
+    fun decodesFormat0MacintoshRomanSubtableAsLastResort() {
+        // Mirrors ProbeSymbolFormat0.ttf: (1, 0, format 0), length 262, 0x21 ('!') -> 3, 0x8E ('é') -> 5.
+        val bytes = ByteArray(262)
+        bytes.writeUInt16(0, 0)
+        bytes.writeUInt16(2, 262)
+        bytes.writeUInt16(4, 0)
+        bytes[6 + 0x21] = 3
+        bytes[6 + 0x8E] = 5
+        val sub = CmapSubtable(platformId = 1, encodingId = 0, bytes = bytes)
+
+        val lookup = assertIs<FontOperationResult.Success<UnicodeCmapLookup>>(
+            CmapReader.readUnicodeCmap(cmapTable(sub), numGlyphs = 10),
+        ).value
+        assertEquals(3, assertIs<FontOperationResult.Success<GlyphLookupResult>>(lookup.resolveGlyphId(0x21)).value.glyphId.value)
+        assertEquals(5, assertIs<FontOperationResult.Success<GlyphLookupResult>>(lookup.resolveGlyphId(0x00E9)).value.glyphId.value)
+        assertEquals(0, assertIs<FontOperationResult.Success<GlyphLookupResult>>(lookup.resolveGlyphId(0x41)).value.glyphId.value)
+
+        // Out-of-range glyph ID fails.
+        assertIs<FontOperationResult.Failure>(CmapReader.readUnicodeCmap(cmapTable(sub), numGlyphs = 5))
+
+        // Invalid length != 262 fails.
+        val shortBytes = ByteArray(200).also {
+            it.writeUInt16(0, 0)
+            it.writeUInt16(2, 200)
+        }
+        assertIs<FontOperationResult.Failure>(
+            CmapReader.readUnicodeCmap(cmapTable(CmapSubtable(1, 0, shortBytes)), numGlyphs = 10),
+        )
+    }
+
+    @Test
+    fun decodesFormat13ManyToOneSubtable() {
+        val sub = format13Subtable(startCharCode = 0x0041, endCharCode = 0x005A, glyphId = 7, platformId = 0, encodingId = 4)
+        val lookup = assertIs<FontOperationResult.Success<UnicodeCmapLookup>>(
+            CmapReader.readUnicodeCmap(cmapTable(sub), numGlyphs = 10),
+        ).value
+        assertEquals(7, assertIs<FontOperationResult.Success<GlyphLookupResult>>(lookup.resolveGlyphId(0x0041)).value.glyphId.value)
+        assertEquals(7, assertIs<FontOperationResult.Success<GlyphLookupResult>>(lookup.resolveGlyphId(0x005A)).value.glyphId.value)
+        assertEquals(0, assertIs<FontOperationResult.Success<GlyphLookupResult>>(lookup.resolveGlyphId(0x005B)).value.glyphId.value)
+
+        // Out-of-range glyph ID fails.
+        assertIs<FontOperationResult.Failure>(CmapReader.readUnicodeCmap(cmapTable(sub), numGlyphs = 7))
+        // End code point beyond U+10FFFF fails.
+        val badRange = format13Subtable(startCharCode = 0x10FFFE, endCharCode = 0x110000, glyphId = 1, platformId = 0, encodingId = 4)
+        assertIs<FontOperationResult.Failure>(CmapReader.readUnicodeCmap(cmapTable(badRange), numGlyphs = 10))
+    }
+}
+
+private fun format4SubtableWithSentinelRangeOffset(
+    startCode: Int,
+    endCode: Int,
+    delta: Int,
+    sentinelRangeOffset: Int,
+): CmapSubtable {
+    val segCount = 2
+    val length = 16 + segCount * 8
+    val bytes = ByteArray(length)
+    bytes.writeUInt16(0, 4)
+    bytes.writeUInt16(2, length)
+    bytes.writeUInt16(4, 0)
+    bytes.writeUInt16(6, segCount * 2)
+    bytes.writeUInt16(14, endCode)
+    bytes.writeUInt16(16, 0xFFFF)
+    bytes.writeUInt16(18, 0)
+    bytes.writeUInt16(20, startCode)
+    bytes.writeUInt16(22, 0xFFFF)
+    bytes.writeInt16(24, delta)
+    bytes.writeInt16(26, 1)
+    bytes.writeUInt16(28, 0)
+    bytes.writeUInt16(30, sentinelRangeOffset)
+    return CmapSubtable(platformId = 0, encodingId = 3, bytes = bytes)
+}
+
+private fun format6Subtable(
+    platformId: Int,
+    encodingId: Int,
+    firstCode: Int,
+    glyphIds: IntArray,
+): CmapSubtable {
+    val length = 10 + glyphIds.size * 2
+    val bytes = ByteArray(length)
+    bytes.writeUInt16(0, 6)
+    bytes.writeUInt16(2, length)
+    bytes.writeUInt16(4, 0)
+    bytes.writeUInt16(6, firstCode)
+    bytes.writeUInt16(8, glyphIds.size)
+    for (i in glyphIds.indices) {
+        bytes.writeUInt16(10 + i * 2, glyphIds[i])
+    }
+    return CmapSubtable(platformId = platformId, encodingId = encodingId, bytes = bytes)
+}
+
+private fun format13Subtable(
+    startCharCode: Int,
+    endCharCode: Int,
+    glyphId: Int,
+    platformId: Int = 0,
+    encodingId: Int = 4,
+): CmapSubtable {
+    val length = 28
+    val bytes = ByteArray(length)
+    bytes.writeUInt16(0, 13)
+    bytes.writeUInt16(2, 0)
+    bytes.writeUInt32(4, length)
+    bytes.writeUInt32(8, 0)
+    bytes.writeUInt32(12, 1)
+    bytes.writeUInt32(16, startCharCode)
+    bytes.writeUInt32(20, endCharCode)
+    bytes.writeUInt32(24, glyphId)
+    return CmapSubtable(platformId = platformId, encodingId = encodingId, bytes = bytes)
 }
 
 private fun cmapTable(vararg subtables: CmapSubtable): ByteArray {

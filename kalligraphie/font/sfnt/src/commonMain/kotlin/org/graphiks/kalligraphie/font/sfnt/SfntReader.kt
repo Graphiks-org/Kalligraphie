@@ -673,6 +673,22 @@ private val MAC_ROMAN_HIGH_BYTES: CharArray = charArrayOf(
 )
 
 
+/**
+ * Maps a Unicode scalar to its single-byte Macintosh Roman code (`0..255`), or `-1` when the
+ * scalar has no Macintosh Roman encoding.
+ */
+@org.graphiks.kalligraphie.api.KalligraphieInternalApi
+public fun unicodeToMacRomanByte(codePoint: Int): Int {
+    if (codePoint in 0..0x7F) return codePoint
+    return MAC_ROMAN_FROM_UNICODE[codePoint] ?: -1
+}
+
+private val MAC_ROMAN_FROM_UNICODE: Map<Int, Int> = buildMap(MAC_ROMAN_HIGH_BYTES.size) {
+    for (index in MAC_ROMAN_HIGH_BYTES.indices) {
+        put(MAC_ROMAN_HIGH_BYTES[index].code, 0x80 + index)
+    }
+}
+
 private const val TRUE_TYPE_MAXP_LENGTH = 32
 private const val TRUE_TYPE_MAXP_VERSION: UInt = 0x00010000u
 private const val CFF_MAXP_LENGTH = 6
