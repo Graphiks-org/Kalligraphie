@@ -42,7 +42,7 @@ public object SfntReader {
      * with diagnostics identifying the invalid container or table.
      */
     public fun readMetadata(source: FontSource): FontOperationResult<ParsedTrueTypeFont> {
-        return readMetadataAt(source.copyBytes(), 0)
+        return source.withInternalBytes { bytes -> readMetadataAt(bytes, 0) }
     }
 
     internal fun readMetadataAt(bytes: ByteArray, directoryOffset: Int): FontOperationResult<ParsedTrueTypeFont> {

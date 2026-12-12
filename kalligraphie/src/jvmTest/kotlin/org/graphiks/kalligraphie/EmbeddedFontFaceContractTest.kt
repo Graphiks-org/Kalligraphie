@@ -4,11 +4,19 @@ import org.graphiks.kalligraphie.api.FontAccessRequirementsSnapshot
 import org.graphiks.kalligraphie.api.FontCatalogSnapshot
 import org.graphiks.kalligraphie.api.FontFace
 import org.graphiks.kalligraphie.api.FontFaceRecord
+import org.graphiks.kalligraphie.api.FontInstance
+import org.graphiks.kalligraphie.api.FontInstanceDescriptor
 import org.graphiks.kalligraphie.api.FontOperationResult
 import org.graphiks.kalligraphie.api.FontSource
 import org.graphiks.kalligraphie.api.FontSourceId
 import org.graphiks.kalligraphie.api.FontSourceProvenance
+import org.graphiks.kalligraphie.api.GlyphId
+import org.graphiks.kalligraphie.api.GlyphMetrics
+import org.graphiks.kalligraphie.api.GlyphResolution
+import org.graphiks.kalligraphie.api.LayoutUnit
+import org.graphiks.kalligraphie.api.OpenTypeFontData
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
@@ -72,6 +80,33 @@ class EmbeddedFontFaceContractTest {
         assertEquals(0, face.id.faceIndex)
         val sourceId = assertIs<FontSourceId.Portable>(face.id.source)
         assertEquals(64, sourceId.contentDigest.value.length)
+    }
+
+    @Test
+    fun copyOpenTypeDataRemainsIsolatedFromCatalogAndCallerMutations() {
+        val original = fixtureBytes()
+        val callerBuffer = original.copyOf()
+        val catalog = assertIs<FontOperationResult.Success<FontCatalogSnapshot>>(
+            Kalligraphie.embedded(callerBuffer, FontSourceProvenance("Liberation Sans Regular")),
+        ).value
+        callerBuffer.fill(0)
+
+        val face = assertIs<FontOperationResult.Success<FontFace>>(
+            catalog.resolveFace(catalog.faces.single().id, FontAccessRequirementsSnapshot.layoutOnly()),
+        ).value
+        val instance = assertIs<FontOperationResult.Success<FontInstance>>(
+            face.instantiate(FontInstanceDescriptor(LayoutUnit(16f))),
+        ).value
+
+        val firstCopy = assertIs<FontOperationResult.Success<OpenTypeFontData>>(instance.copyOpenTypeData()).value.copyBytes()
+        firstCopy.fill(0)
+        val secondCopy = assertIs<FontOperationResult.Success<OpenTypeFontData>>(instance.copyOpenTypeData()).value.copyBytes()
+
+        assertContentEquals(original, secondCopy)
+        val glyph = assertIs<FontOperationResult.Success<GlyphResolution>>(instance.resolveGlyph(0x41)).value.glyphId
+        assertEquals(GlyphId(36), glyph)
+        val metrics = assertIs<FontOperationResult.Success<GlyphMetrics>>(instance.metrics(glyph)).value
+        assertEquals(1366, metrics.advanceWidthDesignUnits)
     }
 
     private fun fixtureBytes(path: String = "/fonts/liberation/LiberationSans-Regular.ttf"): ByteArray =

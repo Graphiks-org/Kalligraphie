@@ -70,4 +70,16 @@ class FontContractsImmutabilityTest {
         assertFailsWith<IllegalArgumentException> { FontFaceStyle(width = 0) }
         assertFailsWith<IllegalArgumentException> { FontFaceStyle(width = 10) }
     }
+
+    @OptIn(KalligraphieInternalApi::class)
+    @Test
+    fun fontSourceInternalBytesBorrowIsIsolatedFromCallerMutations() {
+        val callerBytes = byteArrayOf(1, 2, 3, 4)
+        val source = FontSource(callerBytes, FontSourceProvenance("test.ttf"))
+        callerBytes.fill(9)
+
+        val observed = source.withInternalBytes { bytes -> bytes.copyOf() }
+        assertEquals(listOf<Byte>(1, 2, 3, 4), observed.toList())
+        assertEquals(listOf<Byte>(1, 2, 3, 4), source.copyBytes().toList())
+    }
 }

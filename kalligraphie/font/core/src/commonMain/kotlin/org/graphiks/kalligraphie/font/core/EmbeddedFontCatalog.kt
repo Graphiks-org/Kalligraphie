@@ -373,12 +373,13 @@ public data class EmbeddedFontCatalogEntry(
 public object EmbeddedFontCatalogFactory {
     private const val MAX_EMBEDDED_COLLECTION_FACES: Int = 256
 
-    private fun isTrueTypeCollection(bytes: ByteArray): Boolean =
+    private fun isTrueTypeCollection(source: FontSource): Boolean = source.withInternalBytes { bytes ->
         bytes.size >= 4 &&
             bytes[0] == 't'.code.toByte() &&
             bytes[1] == 't'.code.toByte() &&
             bytes[2] == 'c'.code.toByte() &&
             bytes[3] == 'f'.code.toByte()
+    }
 
     private fun normaliseSource(
         source: FontSource,
@@ -432,7 +433,7 @@ public object EmbeddedFontCatalogFactory {
 
         val entries = mutableListOf<EmbeddedFontCatalogEntry>()
         normalisedSources.forEach { source ->
-            if (isTrueTypeCollection(source.copyBytes())) {
+            if (isTrueTypeCollection(source)) {
                 when (val collection = TrueTypeCollectionReader.readMetadata(source, MAX_EMBEDDED_COLLECTION_FACES)) {
                     is FontOperationResult.Success -> {
                         diagnostics += collection.diagnostics
@@ -518,7 +519,7 @@ public object EmbeddedFontCatalogFactory {
             is FontOperationResult.Failure -> return result
             is FontOperationResult.Cancelled -> return result
         }
-        val parsed = if (isTrueTypeCollection(normalised.copyBytes())) {
+        val parsed = if (isTrueTypeCollection(normalised)) {
             TrueTypeCollectionReader.readFaceMetadata(normalised, faceIndex)
         } else {
             if (faceIndex != 0) {

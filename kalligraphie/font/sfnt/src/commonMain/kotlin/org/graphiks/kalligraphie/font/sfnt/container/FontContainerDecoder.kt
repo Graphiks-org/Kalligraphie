@@ -53,17 +53,17 @@ public object FontContainerDecoder {
             )
         }
 
-    private fun decodeContainer(source: FontSource, limits: WoffDecodeLimits): FontOperationResult<DecodedFont?> {
-        val bytes = source.copyBytes()
-        if (bytes.size < CONTAINER_SIGNATURE_BYTES) {
-            return FontOperationResult.Success(null)
+    private fun decodeContainer(source: FontSource, limits: WoffDecodeLimits): FontOperationResult<DecodedFont?> =
+        source.withInternalBytes { bytes ->
+            if (bytes.size < CONTAINER_SIGNATURE_BYTES) {
+                return@withInternalBytes FontOperationResult.Success(null)
+            }
+            when (bytes.decodeAsciiTag(0)) {
+                "wOFF" -> decodeWoff(bytes, limits)
+                "wOF2" -> decodeWoff2(bytes, limits)
+                else -> FontOperationResult.Success(null)
+            }
         }
-        return when (bytes.decodeAsciiTag(0)) {
-            "wOFF" -> decodeWoff(bytes, limits)
-            "wOF2" -> decodeWoff2(bytes, limits)
-            else -> FontOperationResult.Success(null)
-        }
-    }
 
     private fun decodeWoff(bytes: ByteArray, limits: WoffDecodeLimits): FontOperationResult<DecodedFont?> =
         when (val decoded = WoffReader.decode(bytes, limits)) {
