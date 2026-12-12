@@ -57,6 +57,17 @@ public data class FontNamedInstance(
  * @property underlineThickness underline stroke thickness in design units.
  * @property xHeight x-height of the font in design units.
  * @property capHeight cap height of the font in design units.
+ * @property hheaAscender ascender from `hhea` in design units (defaults to [ascender]).
+ * @property hheaDescender descender from `hhea` in design units (defaults to [descender]).
+ * @property hheaLineGap line gap from `hhea` in design units (defaults to [lineGap]).
+ * @property useTypoMetrics whether `OS/2.fsSelection` sets `USE_TYPO_METRICS` (bit 7).
+ * @property bounds font-wide bounding box from `head` (`xMin`, `yMin`, `xMax`, `yMax`) in design units.
+ * @property avgCharWidth average character width from `OS/2.xAvgCharWidth` in design units.
+ * @property maxCharWidth maximum advance width from `hhea.advanceWidthMax` in design units.
+ * @property strikeoutPosition strikeout offset from the baseline in design units (`OS/2` + `MVAR`).
+ * @property strikeoutThickness strikeout stroke thickness in design units (`OS/2` + `MVAR`).
+ * @property hasUnderlineMetrics whether the face published usable `post` underline metrics.
+ * @property hasStrikeoutMetrics whether the face published usable `OS/2` strikeout metrics.
  */
 public data class FontMetrics(
     public val ascender: Float,
@@ -66,6 +77,17 @@ public data class FontMetrics(
     public val underlineThickness: Float = 0f,
     public val xHeight: Float = 0f,
     public val capHeight: Float = 0f,
+    public val hheaAscender: Float = ascender,
+    public val hheaDescender: Float = descender,
+    public val hheaLineGap: Float = lineGap,
+    public val useTypoMetrics: Boolean = false,
+    public val bounds: DesignBounds = DesignBounds(0, 0, 0, 0),
+    public val avgCharWidth: Float = 0f,
+    public val maxCharWidth: Float = 0f,
+    public val strikeoutPosition: Float = 0f,
+    public val strikeoutThickness: Float = 0f,
+    public val hasUnderlineMetrics: Boolean = false,
+    public val hasStrikeoutMetrics: Boolean = false,
 )
 
 /**
