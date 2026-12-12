@@ -49,9 +49,25 @@ public object SfntReader {
         if (directoryOffset < 0 || directoryOffset.toLong() + 12L > bytes.size) {
             return failure(FontError.InvalidFontData("SFNT header is truncated."))
         }
+        return readMetadataThrough(bytes, directoryOffset, bytes.size) { record -> slice(bytes, record) }
+    }
 
-        val scalerType = readUInt32(bytes, directoryOffset) ?: return failure(FontError.OutOfBounds("Could not read scaler type.", FontDiagnosticLocation.Source))
-        val containerTag = bytes.decodeAsciiTag(directoryOffset)
+    /**
+     * Validates one offset table with its table directory, then the face's metadata tables.
+     *
+     * Byte-backed and header-only (random-access) readers share this entry point, so both accept
+     * exactly the same faces and derive identical metadata from the same bytes. [bytes] holds the
+     * offset table at [base] followed by the complete table directory, [sourceSize] bounds every
+     * table range, and [table] returns one table's complete bytes or `null` when they cannot be read.
+     */
+    internal fun readMetadataThrough(
+        bytes: ByteArray,
+        base: Int,
+        sourceSize: Int,
+        table: (TableRecord) -> ByteArray?,
+    ): FontOperationResult<ParsedTrueTypeFont> {
+        val scalerType = readUInt32(bytes, base) ?: return failure(FontError.OutOfBounds("Could not read scaler type.", FontDiagnosticLocation.Source))
+        val containerTag = bytes.decodeAsciiTag(base)
         val isTrueType = scalerType == 0x00010000u || containerTag == "true"
         val isOpenTypeCff = containerTag == "OTTO"
         if (!isTrueType && !isOpenTypeCff) {
@@ -62,22 +78,26 @@ public object SfntReader {
             return failure(FontError.UnsupportedContainer(message))
         }
 
-        val numTables = readUInt16(bytes, directoryOffset + 4) ?: return failure(FontError.OutOfBounds("Could not read table count.", FontDiagnosticLocation.Source))
+        val numTables = readUInt16(bytes, base + 4) ?: return failure(FontError.OutOfBounds("Could not read table count.", FontDiagnosticLocation.Source))
         val directoryLength = numTables.toLong() * 16L
-        checkedRangeEnd(directoryOffset.toLong() + 12L, directoryLength, bytes.size)
+        val directoryOffset = base.toLong() + 12L
+        checkedRangeEnd(directoryOffset, directoryLength, sourceSize)
             ?: return failure(
                 FontError.OutOfBounds("SFNT directory exceeds source length.", FontDiagnosticLocation.Source),
                 FontDiagnosticData(
-                    offset = directoryOffset.toLong() + 12L,
+                    offset = directoryOffset,
                     length = directoryLength,
-                    observedValue = directoryOffset.toLong() + 12L + directoryLength,
-                    limit = bytes.size.toLong(),
+                    observedValue = directoryOffset + directoryLength,
+                    limit = sourceSize.toLong(),
                 ),
             )
+        // The records are read from [bytes], so a reader must always supply the whole directory.
+        checkedRangeEnd(directoryOffset, directoryLength, bytes.size)
+            ?: return failure(FontError.OutOfBounds("SFNT directory exceeds source length.", FontDiagnosticLocation.Source))
 
         val records = LinkedHashMap<String, TableRecord>(numTables.toInt())
         val diagnostics = mutableListOf<FontDiagnostic>()
-        var offset = directoryOffset + 12
+        var offset = base + 12
         repeat(numTables.toInt()) {
             val tag = bytes.decodeAsciiTag(offset)
             val tableOffset = readUInt32(bytes, offset + 8)?.toLong()
@@ -107,7 +127,7 @@ public object SfntReader {
             }
         }
         for (record in records.values) {
-            if (checkedRangeEnd(record.offset, record.length, bytes.size) == null) {
+            if (checkedRangeEnd(record.offset, record.length, sourceSize) == null) {
                 return failure(
                     FontError.OutOfBounds(
                         message = "Table ${record.tag} exceeds source length.",
@@ -117,7 +137,7 @@ public object SfntReader {
                         offset = record.offset,
                         length = record.length,
                         observedValue = record.offset + record.length,
-                        limit = bytes.size.toLong(),
+                        limit = sourceSize.toLong(),
                     ),
                 )
             }
@@ -131,7 +151,8 @@ public object SfntReader {
         if (isOpenTypeCff && flavor == FontFlavor.TRUETYPE) {
             return failure(FontError.UnsupportedContainer("Unsupported SFNT container: OTTO"))
         }
-        val unitsPerEm = parseUnitsPerEm(bytes, records.getValue("head")) ?: return failure(
+        val headTable = table(records.getValue("head"))
+        val unitsPerEm = parseUnitsPerEm(headTable) ?: return failure(
             FontError.InvalidFontData("head table is truncated.", FontDiagnosticLocation.Table("head")),
         )
         if (unitsPerEm !in 16..16_384) {
@@ -144,7 +165,7 @@ public object SfntReader {
             )
         }
         val indexToLocFormat = if (flavor == FontFlavor.TRUETYPE) {
-            val value = parseIndexToLocFormat(bytes, records.getValue("head")) ?: return failure(
+            val value = parseIndexToLocFormat(headTable) ?: return failure(
                 FontError.InvalidFontData("head table is truncated.", FontDiagnosticLocation.Table("head")),
             )
             if (value !in 0..1) {
@@ -160,7 +181,7 @@ public object SfntReader {
         } else {
             0
         }
-        val maxpTable = slice(bytes, records.getValue("maxp")) ?: return failure(
+        val maxpTable = table(records.getValue("maxp")) ?: return failure(
             FontError.InvalidFontData("maxp table is outside the source.", FontDiagnosticLocation.Table("maxp")),
         )
         val minimumMaxpLength = if (flavor == FontFlavor.TRUETYPE) TRUE_TYPE_MAXP_LENGTH else CFF_MAXP_LENGTH
@@ -197,10 +218,14 @@ public object SfntReader {
                 FontDiagnosticData(observedValue = glyphCount.toLong()),
             )
         }
-        val names = parseNameTable(bytes, records.getValue("name")) ?: return failure(
+        val names = parseNameTableBytes(
+            table(records.getValue("name")) ?: return failure(
+                FontError.InvalidFontData("name table is invalid.", FontDiagnosticLocation.Table("name")),
+            ),
+        ) ?: return failure(
             FontError.InvalidFontData("name table is invalid.", FontDiagnosticLocation.Table("name")),
         )
-        val style = parseFaceStyle(bytes, records.getValue("head"), records["OS/2"])
+        val style = parseFaceStyleTables(headTable, records["OS/2"]?.let(table))
 
         return FontOperationResult.Success(
             ParsedTrueTypeFont(
@@ -221,32 +246,25 @@ public object SfntReader {
         )
     }
 
-    private fun parseUnitsPerEm(bytes: ByteArray, head: TableRecord): Int? {
-        val table = slice(bytes, head) ?: return null
-        return readUInt16(table, 18)?.toInt()
-    }
+    private fun parseUnitsPerEm(headTable: ByteArray?): Int? = headTable?.let { readUInt16(it, 18)?.toInt() }
 
-    private fun parseIndexToLocFormat(bytes: ByteArray, head: TableRecord): Int? {
-        val table = slice(bytes, head) ?: return null
-        return readInt16(table, 50)
-    }
+    private fun parseIndexToLocFormat(headTable: ByteArray?): Int? = headTable?.let { readInt16(it, 50) }
 
-    private fun parseFaceStyle(bytes: ByteArray, head: TableRecord, os2Record: TableRecord?): FontFaceStyle {
-        val headTable = slice(bytes, head)
+    internal fun parseFaceStyleTables(headTable: ByteArray?, os2Table: ByteArray?): FontFaceStyle {
         val macStyle = headTable?.let { readUInt16(it, 44)?.toInt() } ?: 0
         val macBold = (macStyle and 0x0001) != 0
         val macItalic = (macStyle and 0x0002) != 0
 
-        val os2Table = os2Record?.let { slice(bytes, it) }?.takeIf { it.size >= 64 }
-        if (os2Table == null) {
+        val validOs2 = os2Table?.takeIf { it.size >= 64 }
+        if (validOs2 == null) {
             val weight = if (macBold) 700 else 400
             val slant = if (macItalic) FontSlant.ITALIC else FontSlant.UPRIGHT
             return FontFaceStyle(weight = weight, width = 5, slant = slant)
         }
 
-        val rawWeight = readUInt16(os2Table, 4)?.toInt() ?: 0
-        val rawWidth = readUInt16(os2Table, 6)?.toInt() ?: 0
-        val fsSelection = readUInt16(os2Table, 62)?.toInt() ?: 0
+        val rawWeight = readUInt16(validOs2, 4)?.toInt() ?: 0
+        val rawWidth = readUInt16(validOs2, 6)?.toInt() ?: 0
+        val fsSelection = readUInt16(validOs2, 62)?.toInt() ?: 0
 
         val weight = when {
             rawWeight in 1..1000 -> rawWeight
@@ -287,8 +305,7 @@ public object SfntReader {
         fun resolve(): String? = unicodeEnglish ?: unicodeFallback ?: macEnglish ?: macFallback
     }
 
-    private fun parseNameTable(bytes: ByteArray, name: TableRecord): ParsedNames? {
-        val table = slice(bytes, name) ?: return null
+    internal fun parseNameTableBytes(table: ByteArray): ParsedNames? {
         val count = readUInt16(table, 2)?.toInt() ?: return null
         val stringOffset = readUInt16(table, 4)?.toInt() ?: return null
         val recordsEnd = checkedRangeEnd(6, count * 12, table.size) ?: return null
@@ -506,7 +523,7 @@ public data class TableRecord(
     public val length: Long,
 )
 
-private data class ParsedNames(
+internal data class ParsedNames(
     val familyName: String,
     val styleName: String,
     val typographicFamilyName: String?,
