@@ -891,12 +891,15 @@ private inline fun cancelledAssetTransfer(token: CancellationToken, dispatch: ()
  * Bytes may retain the complete original TrueType collection; [face] selects its original
  * zero-based face index separately, without extracting or rewriting a standalone SFNT.
  */
-public class OpenTypeFontData(
+public class OpenTypeFontData private constructor(
     /** Identity of the face described by these bytes. */
     public val face: FontFaceId,
-    sourceBytes: ByteArray,
+    private val capturedBytes: ByteArray,
+    // Distinguishes the sharing constructor from the public copying one; carries no data.
+    @Suppress("UNUSED_PARAMETER") sharedStorage: Unit,
 ) {
-    private val capturedBytes: ByteArray = sourceBytes.copyOf()
+    /** Captures an owned copy of [sourceBytes] for [face]. */
+    public constructor(face: FontFaceId, sourceBytes: ByteArray) : this(face, sourceBytes.copyOf(), sharedStorage = Unit)
 
     init {
         require(capturedBytes.isNotEmpty()) { "OpenType font data must not be empty." }
@@ -908,6 +911,15 @@ public class OpenTypeFontData(
 
     /** Returns a caller-owned copy of the immutable captured OpenType bytes. */
     public fun copyBytes(): ByteArray = capturedBytes.copyOf()
+
+    /**
+     * Returns the same captured bytes, identified as [face].
+     *
+     * A provider that presents a face under its own identifier uses this to keep the data
+     * consistent with the instance key it exposes. Nothing is copied: this container is immutable,
+     * so both values can share its storage.
+     */
+    public fun withFace(face: FontFaceId): OpenTypeFontData = OpenTypeFontData(face, capturedBytes, Unit)
 }
 
 @JvmInline
