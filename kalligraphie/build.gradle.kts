@@ -29,6 +29,7 @@ kotlin {
             api(project(":kalligraphie:api"))
             implementation(project(":kalligraphie:font:core"))
             implementation(project(":kalligraphie:font:sfnt"))
+            implementation(project(":kalligraphie:font:scaler"))
             api(project(":kalligraphie:unicode"))
             api(project(":kalligraphie:shaping"))
             api(project(":kalligraphie:layout"))
