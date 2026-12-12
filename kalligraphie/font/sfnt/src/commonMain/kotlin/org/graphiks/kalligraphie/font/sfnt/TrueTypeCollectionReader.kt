@@ -11,17 +11,9 @@ public data class TrueTypeCollectionFace(public val faceIndex: Int, public val m
 /** @suppress Bounded collection addressing reusing the standalone TrueType metadata validator. */
 @KalligraphieInternalApi
 public object TrueTypeCollectionReader {
-    /**
-     * Validates the header before examining bounded directories. Unsafe directory ranges are
-     * source-fatal; safely addressed metadata failures remain individual face results.
-     * Collections exceeding [maxFaces] are rejected whole before any face directory is examined;
-     * a partially examined original container is never returned.
-     * [onFaceExamined] accounts every attempted directory, including source-fatal rejection.
-     */
-    public fun readMetadata(source: FontSource, maxFaces: Int, cancellationToken: CancellationToken = CancellationToken.none, onFaceExamined: () -> Unit = {}): FontOperationResult<List<TrueTypeCollectionFace>> {
-        require(maxFaces > 0)
-        if (cancellationToken.isCancellationRequested()) return FontOperationResult.Cancelled()
-        val bytes = source.copyBytes()
+    private data class CollectionHeader(val count: Long, val completeHeaderEnd: Long)
+
+    private fun validateHeader(bytes: ByteArray): FontOperationResult<CollectionHeader> {
         fun invalid(message: String): FontOperationResult.Failure {
             val error = FontError.InvalidFontData(message)
             return FontOperationResult.Failure(error, listOf(error.toDiagnostic()))
@@ -47,27 +39,83 @@ public object TrueTypeCollectionReader {
                 return invalid("Collection DSIG range is invalid.")
             }
         }
-        if (count > maxFaces.toLong()) {
+        return FontOperationResult.Success(CollectionHeader(count, completeHeaderEnd))
+    }
+
+    private fun validateFaceDirectoryOffset(bytes: ByteArray, header: CollectionHeader, index: Int): FontOperationResult<Int> {
+        val offset = readUInt32(bytes, 12 + 4 * index)!!.toLong()
+        if (offset < header.completeHeaderEnd || offset + 12L > bytes.size.toLong()) {
+            val error = FontError.OutOfBounds("Collection face directory is out of bounds.", FontDiagnosticLocation.Face(index))
+            return FontOperationResult.Failure(error, listOf(error.toDiagnostic(FontDiagnosticData(offset = offset, length = 12L, observedValue = offset + 12L, limit = bytes.size.toLong()))))
+        }
+        val directoryLength = readUInt16(bytes, offset.toInt() + 4)!!.toLong() * 16L
+        if (offset + 12L + directoryLength > bytes.size.toLong()) {
+            val error = FontError.OutOfBounds("Collection face directory exceeds source length.", FontDiagnosticLocation.Face(index))
+            return FontOperationResult.Failure(error, listOf(error.toDiagnostic(FontDiagnosticData(offset = offset + 12L, length = directoryLength, observedValue = offset + 12L + directoryLength, limit = bytes.size.toLong()))))
+        }
+        return FontOperationResult.Success(offset.toInt())
+    }
+
+    /**
+     * Validates the header before examining bounded directories. Unsafe directory ranges are
+     * source-fatal; safely addressed metadata failures remain individual face results.
+     * Collections exceeding [maxFaces] are rejected whole before any face directory is examined;
+     * a partially examined original container is never returned.
+     * [onFaceExamined] accounts every attempted directory, including source-fatal rejection.
+     */
+    public fun readMetadata(source: FontSource, maxFaces: Int, cancellationToken: CancellationToken = CancellationToken.none, onFaceExamined: () -> Unit = {}): FontOperationResult<List<TrueTypeCollectionFace>> {
+        require(maxFaces > 0)
+        if (cancellationToken.isCancellationRequested()) return FontOperationResult.Cancelled()
+        val bytes = source.copyBytes()
+        val header = when (val result = validateHeader(bytes)) {
+            is FontOperationResult.Success -> result.value
+            is FontOperationResult.Failure -> return result
+            is FontOperationResult.Cancelled -> return result
+        }
+        if (header.count > maxFaces.toLong()) {
             val error = FontError.ResourceLimitExceeded("Collection does not fit the remaining face examination budget.", FontDiagnosticLocation.Source)
-            return FontOperationResult.Failure(error, listOf(error.toDiagnostic(FontDiagnosticData(observedValue = count, limit = maxFaces.toLong()))))
+            return FontOperationResult.Failure(error, listOf(error.toDiagnostic(FontDiagnosticData(observedValue = header.count, limit = maxFaces.toLong()))))
         }
         val faces = mutableListOf<TrueTypeCollectionFace>()
-        repeat(count.toInt()) { index ->
+        repeat(header.count.toInt()) { index ->
             if (cancellationToken.isCancellationRequested()) return FontOperationResult.Cancelled()
             onFaceExamined()
-            val offset = readUInt32(bytes, 12 + 4 * index)!!.toLong()
-            if (offset < completeHeaderEnd || offset + 12L > bytes.size.toLong()) {
-                val error = FontError.OutOfBounds("Collection face directory is out of bounds.", FontDiagnosticLocation.Face(index))
-                return FontOperationResult.Failure(error, listOf(error.toDiagnostic(FontDiagnosticData(offset = offset, length = 12L, observedValue = offset + 12L, limit = bytes.size.toLong()))))
+            val directoryOffset = when (val offsetResult = validateFaceDirectoryOffset(bytes, header, index)) {
+                is FontOperationResult.Success -> offsetResult.value
+                is FontOperationResult.Failure -> return offsetResult
+                is FontOperationResult.Cancelled -> return offsetResult
             }
-            val directoryLength = readUInt16(bytes, offset.toInt() + 4)!!.toLong() * 16L
-            if (offset + 12L + directoryLength > bytes.size.toLong()) {
-                val error = FontError.OutOfBounds("Collection face directory exceeds source length.", FontDiagnosticLocation.Face(index))
-                return FontOperationResult.Failure(error, listOf(error.toDiagnostic(FontDiagnosticData(offset = offset + 12L, length = directoryLength, observedValue = offset + 12L + directoryLength, limit = bytes.size.toLong()))))
-            }
-            val parsed = SfntReader.readMetadataAt(bytes, offset.toInt())
+            val parsed = SfntReader.readMetadataAt(bytes, directoryOffset)
             faces += TrueTypeCollectionFace(index, parsed)
         }
         return FontOperationResult.Success(faces)
+    }
+
+    /**
+     * Reads metadata for a single [faceIndex] inside a TrueType/OpenType collection without
+     * parsing sibling face directories.
+     */
+    public fun readFaceMetadata(source: FontSource, faceIndex: Int, cancellationToken: CancellationToken = CancellationToken.none): FontOperationResult<ParsedTrueTypeFont> {
+        if (cancellationToken.isCancellationRequested()) return FontOperationResult.Cancelled()
+        if (faceIndex < 0) {
+            val error = FontError.InvalidFontData("Collection face index must be non-negative.", FontDiagnosticLocation.Source)
+            return FontOperationResult.Failure(error, listOf(error.toDiagnostic(FontDiagnosticData(observedValue = faceIndex.toLong()))))
+        }
+        val bytes = source.copyBytes()
+        val header = when (val result = validateHeader(bytes)) {
+            is FontOperationResult.Success -> result.value
+            is FontOperationResult.Failure -> return result
+            is FontOperationResult.Cancelled -> return result
+        }
+        if (faceIndex.toLong() >= header.count) {
+            val error = FontError.OutOfBounds("Collection face index exceeds face count.", FontDiagnosticLocation.Face(faceIndex))
+            return FontOperationResult.Failure(error, listOf(error.toDiagnostic(FontDiagnosticData(observedValue = faceIndex.toLong(), limit = header.count))))
+        }
+        val directoryOffset = when (val offsetResult = validateFaceDirectoryOffset(bytes, header, faceIndex)) {
+            is FontOperationResult.Success -> offsetResult.value
+            is FontOperationResult.Failure -> return offsetResult
+            is FontOperationResult.Cancelled -> return offsetResult
+        }
+        return SfntReader.readMetadataAt(bytes, directoryOffset)
     }
 }

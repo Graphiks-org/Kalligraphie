@@ -54,6 +54,7 @@ import org.graphiks.kalligraphie.font.sfnt.ParsedTrueTypeFont
 import org.graphiks.kalligraphie.font.sfnt.SbixReader
 import org.graphiks.kalligraphie.font.sfnt.SfntReader
 import org.graphiks.kalligraphie.font.sfnt.SvgOpenTypeReader
+import org.graphiks.kalligraphie.font.sfnt.TrueTypeCollectionReader
 import org.graphiks.kalligraphie.font.sfnt.container.DecodedFont
 import org.graphiks.kalligraphie.font.sfnt.container.FontContainerDecoder
 import org.graphiks.kalligraphie.font.sfnt.container.WoffDecodeLimits
@@ -370,6 +371,37 @@ public data class EmbeddedFontCatalogEntry(
  */
 @KalligraphieInternalApi
 public object EmbeddedFontCatalogFactory {
+    private const val MAX_EMBEDDED_COLLECTION_FACES: Int = 256
+
+    private fun isTrueTypeCollection(bytes: ByteArray): Boolean =
+        bytes.size >= 4 &&
+            bytes[0] == 't'.code.toByte() &&
+            bytes[1] == 't'.code.toByte() &&
+            bytes[2] == 'c'.code.toByte() &&
+            bytes[3] == 'f'.code.toByte()
+
+    private fun normaliseSource(
+        source: FontSource,
+        diagnostics: MutableList<FontDiagnostic>,
+    ): FontOperationResult<FontSource> = when (val decoded = FontContainerDecoder.decode(source, WoffDecodeLimits.EMBEDDED)) {
+        is FontOperationResult.Success<*> -> {
+            diagnostics += decoded.diagnostics
+            val decodedFont = decoded.value as DecodedFont?
+            FontOperationResult.Success(
+                if (decodedFont == null) source else FontSource(decodedFont.bytes, source.provenance),
+            )
+        }
+
+        is FontOperationResult.Failure -> FontOperationResult.Failure(
+            decoded.error,
+            diagnostics + decoded.diagnostics,
+        )
+
+        is FontOperationResult.Cancelled -> FontOperationResult.Cancelled(
+            diagnostics + decoded.diagnostics,
+        )
+    }
+
     /** Creates one immutable catalog after validation, optionally sharing only representation retention. */
     public fun create(
         sources: List<FontSource>,
@@ -387,22 +419,10 @@ public object EmbeddedFontCatalogFactory {
         val diagnostics = mutableListOf<FontDiagnostic>()
         val normalisedSources = mutableListOf<FontSource>()
         capturedSources.forEach { source ->
-            when (val decoded = FontContainerDecoder.decode(source, WoffDecodeLimits.EMBEDDED)) {
-                is FontOperationResult.Success<*> -> {
-                    diagnostics += decoded.diagnostics
-                    val decodedFont = decoded.value as DecodedFont?
-                    normalisedSources += if (decodedFont == null) source
-                    else FontSource(decodedFont.bytes, source.provenance)
-                }
-
-                is FontOperationResult.Failure -> return FontOperationResult.Failure(
-                    decoded.error,
-                    diagnostics + decoded.diagnostics,
-                )
-
-                is FontOperationResult.Cancelled -> return FontOperationResult.Cancelled(
-                    diagnostics + decoded.diagnostics,
-                )
+            when (val normalised = normaliseSource(source, diagnostics)) {
+                is FontOperationResult.Success -> normalisedSources += normalised.value
+                is FontOperationResult.Failure -> return normalised
+                is FontOperationResult.Cancelled -> return normalised
             }
         }
 
@@ -412,20 +432,64 @@ public object EmbeddedFontCatalogFactory {
 
         val entries = mutableListOf<EmbeddedFontCatalogEntry>()
         normalisedSources.forEach { source ->
-            when (val parsed = SfntReader.readMetadata(source)) {
-                is FontOperationResult.Success<*> -> {
-                    entries += EmbeddedFontCatalogEntry(source, parsed.value as ParsedTrueTypeFont)
-                    diagnostics += parsed.diagnostics
+            if (isTrueTypeCollection(source.copyBytes())) {
+                when (val collection = TrueTypeCollectionReader.readMetadata(source, MAX_EMBEDDED_COLLECTION_FACES)) {
+                    is FontOperationResult.Success -> {
+                        diagnostics += collection.diagnostics
+                        var accepted = 0
+                        var firstFailure: FontOperationResult.Failure? = null
+                        for (face in collection.value) {
+                            when (val parsed = face.metadata) {
+                                is FontOperationResult.Success -> {
+                                    entries += EmbeddedFontCatalogEntry(source, parsed.value, face.faceIndex)
+                                    diagnostics += parsed.diagnostics
+                                    accepted++
+                                }
+
+                                is FontOperationResult.Failure -> {
+                                    if (firstFailure == null) firstFailure = parsed
+                                    diagnostics += parsed.diagnostics
+                                }
+
+                                is FontOperationResult.Cancelled -> return FontOperationResult.Cancelled(
+                                    diagnostics + parsed.diagnostics,
+                                )
+                            }
+                        }
+                        if (accepted == 0) {
+                            val failure = firstFailure
+                            return FontOperationResult.Failure(
+                                failure?.error ?: FontError.InvalidFontData("No supported face found in collection."),
+                                diagnostics,
+                            )
+                        }
+                    }
+
+                    is FontOperationResult.Failure -> return FontOperationResult.Failure(
+                        collection.error,
+                        diagnostics + collection.diagnostics,
+                    )
+
+                    is FontOperationResult.Cancelled -> return FontOperationResult.Cancelled(
+                        diagnostics + collection.diagnostics,
+                    )
                 }
+            } else {
+                when (val parsed = SfntReader.readMetadata(source)) {
+                    is FontOperationResult.Success<*> -> {
+                        entries += EmbeddedFontCatalogEntry(source, parsed.value as ParsedTrueTypeFont)
+                        diagnostics += parsed.diagnostics
+                    }
 
-                is FontOperationResult.Failure -> return FontOperationResult.Failure(
-                    parsed.error,
-                    diagnostics + parsed.diagnostics,
-                )
+                    is FontOperationResult.Failure -> return FontOperationResult.Failure(
+                        parsed.error,
+                        diagnostics + parsed.diagnostics,
+                    )
 
-                is FontOperationResult.Cancelled -> return FontOperationResult.Cancelled(
-                    diagnostics + parsed.diagnostics,
-                )
+                    is FontOperationResult.Cancelled -> return FontOperationResult.Cancelled(
+                        diagnostics + parsed.diagnostics,
+                    )
+                }
             }
         }
 
@@ -436,6 +500,58 @@ public object EmbeddedFontCatalogFactory {
             },
         )
         return FontOperationResult.Success(EmbeddedFontCatalog(generation, entries, cachePolicy, cacheScope), diagnostics)
+    }
+
+    /** Creates a single-face immutable catalog selecting [faceIndex] from a collection or standalone font. */
+    public fun createSingleFace(
+        source: FontSource,
+        faceIndex: Int,
+        cachePolicy: FontMaterializationCachePolicy = FontMaterializationCachePolicy.disabled,
+        cacheScope: FontCacheScope? = null,
+    ): FontOperationResult<FontCatalogSnapshot> {
+        if (faceIndex < 0) {
+            return invalidCatalog("Collection face index must be non-negative.")
+        }
+        val diagnostics = mutableListOf<FontDiagnostic>()
+        val normalised = when (val result = normaliseSource(source, diagnostics)) {
+            is FontOperationResult.Success -> result.value
+            is FontOperationResult.Failure -> return result
+            is FontOperationResult.Cancelled -> return result
+        }
+        val parsed = if (isTrueTypeCollection(normalised.copyBytes())) {
+            TrueTypeCollectionReader.readFaceMetadata(normalised, faceIndex)
+        } else {
+            if (faceIndex != 0) {
+                val error = FontError.OutOfBounds(
+                    "Standalone font contains only face index 0.",
+                    FontDiagnosticLocation.Face(faceIndex),
+                )
+                return FontOperationResult.Failure(error, diagnostics + error.toDiagnostic())
+            }
+            SfntReader.readMetadata(normalised)
+        }
+        val entry = when (parsed) {
+            is FontOperationResult.Success -> {
+                diagnostics += parsed.diagnostics
+                EmbeddedFontCatalogEntry(normalised, parsed.value, faceIndex)
+            }
+
+            is FontOperationResult.Failure -> return FontOperationResult.Failure(
+                parsed.error,
+                diagnostics + parsed.diagnostics,
+            )
+
+            is FontOperationResult.Cancelled -> return FontOperationResult.Cancelled(
+                diagnostics + parsed.diagnostics,
+            )
+        }
+        val digest = (normalised.id as FontSourceId.Portable).contentDigest.value
+        val generationValue = if (faceIndex == 0) "embedded-$digest" else "embedded-$digest#$faceIndex"
+        val generation = FontCatalogGeneration(
+            provider = FontProviderId("embedded-opentype"),
+            value = generationValue,
+        )
+        return FontOperationResult.Success(EmbeddedFontCatalog(generation, listOf(entry), cachePolicy, cacheScope), diagnostics)
     }
 
     private fun invalidCatalog(message: String): FontOperationResult.Failure =
