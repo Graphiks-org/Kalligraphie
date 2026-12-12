@@ -209,6 +209,9 @@ internal class TrueTypeFace(
             FontNamedInstance(index, instance.subfamilyNameId, instance.postScriptNameId, FontVariationCoordinates(instance.coordinates))
         } ?: emptyList()
 
+    override fun kerningAdjustment(left: GlyphId, right: GlyphId): FontOperationResult<Int> =
+        resource.preparedFont.kerningAdjustment(left, right)
+
     override fun normalize(design: FontVariationCoordinates): FontOperationResult<List<FontAxisCoordinate>> {
         val fvar = when (val fvarResult = readFvarResult()) {
             is FontOperationResult.Success -> fvarResult.value

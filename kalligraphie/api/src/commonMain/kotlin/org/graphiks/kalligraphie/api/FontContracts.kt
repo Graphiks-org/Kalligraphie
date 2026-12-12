@@ -114,6 +114,16 @@ public interface FontFace {
      * proving the face has no `STAT` table.
      */
     public fun stat(): FontOperationResult<StatTable?> = FontOperationResult.Success(null)
+
+    /**
+     * Returns the horizontal kerning adjustment in design units for the glyph pair
+     * `([left], [right])` from the face's `kern` table (format 0), or `0` when the face has no
+     * `kern` table or does not kern the pair.
+     *
+     * Out-of-range glyph identifiers return [FontError.GlyphOutOfRange].
+     */
+    public fun kerningAdjustment(left: GlyphId, right: GlyphId): FontOperationResult<Int> =
+        unsupportedContractOperation("This font face does not support kerning adjustments.")
 }
 
 /** Slant classification declared by a font face. */
