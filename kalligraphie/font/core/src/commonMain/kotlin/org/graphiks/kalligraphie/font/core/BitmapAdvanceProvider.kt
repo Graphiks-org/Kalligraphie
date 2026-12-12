@@ -37,11 +37,13 @@ internal fun hmtxAdvanceDesignUnitsProvider(
     if (glyphCount <= 0) return null
     val hheaRecord = parsedFont.tableRecords["hhea"] ?: return null
     val hmtxRecord = parsedFont.tableRecords["hmtx"] ?: return null
-    val sourceBytes = resource.preparedFont.copySourceBytes()
-    val hhea = slice(sourceBytes, hheaRecord) ?: return null
+    val (hhea, hmtx) = resource.preparedFont.withInternalSourceBytes { sourceBytes ->
+        val hheaBytes = slice(sourceBytes, hheaRecord) ?: return@withInternalSourceBytes null
+        val hmtxBytes = slice(sourceBytes, hmtxRecord) ?: return@withInternalSourceBytes null
+        hheaBytes to hmtxBytes
+    } ?: return null
     val numberOfHMetrics = readUInt16(hhea, 34)?.toInt() ?: return null
     if (numberOfHMetrics !in 1..glyphCount) return null
-    val hmtx = slice(sourceBytes, hmtxRecord) ?: return null
     return { glyphId ->
         if (glyphId !in 0 until glyphCount) {
             null

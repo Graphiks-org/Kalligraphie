@@ -57,6 +57,32 @@ class SfntReaderMetadataStyleTest {
             SfntReader.readMetadata(FontSource(clampedOs2Bytes, FontSourceProvenance("clamped-os2.ttf"))),
         ).value
         assertEquals(FontFaceStyle(weight = 1000, width = 9, slant = FontSlant.UPRIGHT), clampedOs2.metadata.style)
+
+        // OS/2 present with fsSelection == 0 but head.macStyle italic bit set (e.g. HelveticaNeue Thin Italic, Avenir Next Bold Italic).
+        val os2MacItalicBytes = styleTestFont(
+            macStyle = 0x0002,
+            os2 = os2Table(weightClass = 250, widthClass = 5, fsSelection = 0x0000),
+        )
+        val os2MacItalic = assertIs<FontOperationResult.Success<ParsedTrueTypeFont>>(
+            SfntReader.readMetadata(FontSource(os2MacItalicBytes, FontSourceProvenance("os2-mac-italic.ttf"))),
+        ).value
+        assertEquals(FontFaceStyle(weight = 250, width = 5, slant = FontSlant.ITALIC), os2MacItalic.metadata.style)
+
+        // OS/2 truncated (< 64 bytes) falls back cleanly to head.macStyle, and usWeightClass == 0 falls back to macBold.
+        val truncatedOs2Bytes = styleTestFont(macStyle = 0x0003, os2 = ByteArray(30))
+        val truncatedOs2 = assertIs<FontOperationResult.Success<ParsedTrueTypeFont>>(
+            SfntReader.readMetadata(FontSource(truncatedOs2Bytes, FontSourceProvenance("truncated-os2.ttf"))),
+        ).value
+        assertEquals(FontFaceStyle(weight = 700, width = 5, slant = FontSlant.ITALIC), truncatedOs2.metadata.style)
+
+        val zeroWeightMacBoldBytes = styleTestFont(
+            macStyle = 0x0001,
+            os2 = os2Table(weightClass = 0, widthClass = 5, fsSelection = 0x0000),
+        )
+        val zeroWeightMacBold = assertIs<FontOperationResult.Success<ParsedTrueTypeFont>>(
+            SfntReader.readMetadata(FontSource(zeroWeightMacBoldBytes, FontSourceProvenance("zero-weight-macbold.ttf"))),
+        ).value
+        assertEquals(FontFaceStyle(weight = 700, width = 5, slant = FontSlant.UPRIGHT), zeroWeightMacBold.metadata.style)
     }
 
     @Test

@@ -159,15 +159,16 @@ public object Kalligraphie {
     )
 
     /**
-     * Loads an ordered immutable catalog from multiple in-memory TrueType [sources].
+     * Loads an ordered immutable catalog from multiple in-memory OpenType/TrueType [sources].
      *
      * The list is captured before parsing and each [FontSource] already owns a defensive byte
      * copy. Provider order is preserved as the standard deterministic fallback order from which
-     * callers can build a `FontResolutionPolicySnapshot`. Every source contributes exactly one
-     * face; duplicate source content, an empty list, malformed data, and unsupported containers
-     * produce typed [FontOperationResult.Failure] values. A successful catalog retains no native
-     * handle or renderer resource and is safe to share between threads. [cachePolicy] is a
-     * retention budget only: it never changes catalog, face, instance, asset, or representation
+     * callers can build a `FontResolutionPolicySnapshot`. Each standalone SFNT/WOFF/WOFF2 source
+     * contributes one face, while each `ttcf` collection contributes every valid face in original
+     * `faceIndex` order; duplicate source content, an empty list, malformed data, and unsupported
+     * containers produce typed [FontOperationResult.Failure] values. A successful catalog retains
+     * no native handle or renderer resource and is safe to share between threads. [cachePolicy] is
+     * a retention budget only: it never changes catalog, face, instance, asset, or representation
      * identity and never retains a caller's resolver or asset handle.
      *
      * @param cachePolicy simultaneous per-face and aggregate per-catalog retention bounds for

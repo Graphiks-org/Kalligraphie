@@ -262,6 +262,7 @@ public object SfntReader {
         val slant = when {
             (fsSelection and 0x0200) != 0 -> FontSlant.OBLIQUE
             (fsSelection and 0x0001) != 0 -> FontSlant.ITALIC
+            macItalic -> FontSlant.ITALIC
             else -> FontSlant.UPRIGHT
         }
         return FontFaceStyle(weight = weight, width = width, slant = slant)

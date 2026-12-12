@@ -422,6 +422,86 @@ class CmapReaderTest {
         val badRange = format13Subtable(startCharCode = 0x10FFFE, endCharCode = 0x110000, glyphId = 1, platformId = 0, encodingId = 4)
         assertIs<FontOperationResult.Failure>(CmapReader.readUnicodeCmap(cmapTable(badRange), numGlyphs = 10))
     }
+
+    @Test
+    fun ignoresMalformedMacRomanFallbackSubtableWhenValidUnicodeSubtableExists() {
+        // Real-world Unicode fonts can carry padded (264-byte) or malformed legacy (1, 0) records
+        // alongside a valid Unicode subtable; those unused fallbacks must not break cmap decoding.
+        val paddedMacFormat0 = ByteArray(264).also {
+            it.writeUInt16(0, 0)
+            it.writeUInt16(2, 264)
+        }
+        val validUnicode = format4Subtable(delta = 3 - 0x41, platformId = 3, encodingId = 1, startCode = 0x41, endCode = 0x41)
+        val lookup = assertIs<FontOperationResult.Success<UnicodeCmapLookup>>(
+            CmapReader.readUnicodeCmap(
+                cmapTable(
+                    CmapSubtable(platformId = 1, encodingId = 0, bytes = paddedMacFormat0),
+                    validUnicode,
+                ),
+                numGlyphs = 10,
+            ),
+        ).value
+        assertEquals(3, assertIs<FontOperationResult.Success<GlyphLookupResult>>(lookup.resolveGlyphId(0x41)).value.glyphId.value)
+    }
+
+    @Test
+    fun rejectsFormat6ExceedingBmpRangeOrTruncated() {
+        val overflowBmp = format6Subtable(platformId = 3, encodingId = 1, firstCode = 0xFF00, glyphIds = IntArray(512) { 1 })
+        assertIs<FontOperationResult.Failure>(CmapReader.readUnicodeCmap(cmapTable(overflowBmp), numGlyphs = 10))
+
+        val truncated = ByteArray(12).also {
+            it.writeUInt16(0, 6)
+            it.writeUInt16(2, 12)
+            it.writeUInt16(6, 0x41)
+            it.writeUInt16(8, 3) // declares 3 u16 entries (6 bytes) but only 2 bytes follow
+        }
+        assertIs<FontOperationResult.Failure>(
+            CmapReader.readUnicodeCmap(cmapTable(CmapSubtable(3, 1, truncated)), numGlyphs = 10),
+        )
+    }
+
+    @Test
+    fun prioritizesUnicodeFormatsOverSymbolAndMacRomanFallbacksAndResolvesBatches() {
+        val mac0 = ByteArray(262).also {
+            it.writeUInt16(0, 0)
+            it.writeUInt16(2, 262)
+            it[6 + 0x41] = 1
+        }
+        val f6 = format6Subtable(platformId = 3, encodingId = 1, firstCode = 0x41, glyphIds = intArrayOf(2))
+        val f4 = format4Subtable(delta = 3 - 0x41, platformId = 3, encodingId = 1, startCode = 0x41, endCode = 0x41)
+        val f13 = format13Subtable(startCharCode = 0x41, endCharCode = 0x41, glyphId = 4, platformId = 0, encodingId = 4)
+        val f12 = format12Subtable(startCharCode = 0x41, endCharCode = 0x41, startGlyphId = 5, platformId = 3, encodingId = 10)
+
+        fun resolveA(vararg subs: CmapSubtable): Int =
+            assertIs<FontOperationResult.Success<GlyphLookupResult>>(
+                CmapReader.resolveGlyphId(cmapTable(*subs), 0x41, numGlyphs = 10),
+            ).value.glyphId.value
+
+        assertEquals(5, resolveA(CmapSubtable(1, 0, mac0), f6, f4, f13, f12))
+        assertEquals(4, resolveA(CmapSubtable(1, 0, mac0), f6, f4, f13))
+        assertEquals(3, resolveA(CmapSubtable(1, 0, mac0), f6, f4))
+        assertEquals(2, resolveA(CmapSubtable(1, 0, mac0), f6))
+
+        // Batch resolveGlyphIds preserves MS Symbol fallback and Mac Roman mapping.
+        val symbolLookup = assertIs<FontOperationResult.Success<UnicodeCmapLookup>>(
+            CmapReader.readUnicodeCmap(
+                cmapTable(format4Subtable(delta = 3 - 0xF021, platformId = 3, encodingId = 0, startCode = 0xF021, endCode = 0xF021)),
+                numGlyphs = 10,
+            ),
+        ).value
+        val symbolBatch = assertIs<FontOperationResult.Success<IntArray>>(
+            symbolLookup.resolveGlyphIds(intArrayOf(0x21, 0xF021, 0x41)),
+        ).value
+        assertEquals(listOf(3, 3, 0), symbolBatch.toList())
+
+        val macLookup = assertIs<FontOperationResult.Success<UnicodeCmapLookup>>(
+            CmapReader.readUnicodeCmap(cmapTable(CmapSubtable(1, 0, mac0.copyOf().also { it[6 + 0x8E] = 6 })), numGlyphs = 10),
+        ).value
+        val macBatch = assertIs<FontOperationResult.Success<IntArray>>(
+            macLookup.resolveGlyphIds(intArrayOf(0x41, 0x00E9, 0x1F600)),
+        ).value
+        assertEquals(listOf(1, 6, 0), macBatch.toList())
+    }
 }
 
 private fun format4SubtableWithSentinelRangeOffset(

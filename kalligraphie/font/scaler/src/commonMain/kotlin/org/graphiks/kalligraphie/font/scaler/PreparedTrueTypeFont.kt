@@ -96,6 +96,13 @@ public class PreparedTrueTypeFont internal constructor(
      */
     public fun copySourceBytes(): ByteArray = sourceBytes.copyOf()
 
+    /**
+     * Grants internal catalog probes read-only access to the immutable captured source bytes
+     * without copying the container. Callers must never mutate or expose the passed array.
+     */
+    @org.graphiks.kalligraphie.api.KalligraphieInternalApi
+    public fun <T> withInternalSourceBytes(block: (ByteArray) -> T): T = block(sourceBytes)
+
     private val cmapResult: FontOperationResult<UnicodeCmapLookup> by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         val record = parsedFont.tableRecords["cmap"]
             ?: return@lazy failure(FontError.MissingRequiredTable("cmap"))

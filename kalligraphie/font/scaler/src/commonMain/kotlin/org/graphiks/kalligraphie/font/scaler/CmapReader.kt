@@ -146,6 +146,9 @@ internal object CmapReader {
             )
         }
         var best: SelectedSubtable? = null
+        var bestMacRomanPriority = Int.MAX_VALUE
+        var bestMacRomanOffset = -1L
+        var bestMacRomanFormat = -1
         var offset = 4
         repeat(numTables) {
             val platformId = readUInt16(cmapTable, offset)?.toInt()
@@ -183,16 +186,49 @@ internal object CmapReader {
                     format,
                     subtable,
                     symbolFallback = platformId == 3 && encodingId == 0,
-                    macRoman = platformId == 1 && encodingId == 0,
                 )
                 if (best == null || candidate < best) {
                     best = candidate
                 }
+            } else if (platformId == 1 && encodingId == 0) {
+                // Macintosh Roman is a true last resort: only inspect its subtable header if we
+                // end up without any Unicode/Symbol subtable, so a padded or malformed legacy
+                // (1, 0) record never rejects a valid Unicode font or causes wasted copies.
+                val subtableOffset = readUInt32(cmapTable, offset + 4)?.toLong()
+                val subtableOffsetInt = subtableOffset?.let { checkedRangeEnd(it, 2L, cmapTable.size)?.let { subtableOffset.toInt() } }
+                val format = subtableOffsetInt?.let { readUInt16(cmapTable, it)?.toInt() }
+                val priority = format?.let { subtablePriority(platformId, encodingId, it) }
+                if (subtableOffset != null && format != null && priority != null) {
+                    if (priority < bestMacRomanPriority || (priority == bestMacRomanPriority && subtableOffset < bestMacRomanOffset)) {
+                        bestMacRomanPriority = priority
+                        bestMacRomanOffset = subtableOffset
+                        bestMacRomanFormat = format
+                    }
+                }
             }
             offset += 8
         }
-        return best?.let { FontOperationResult.Success(it) }
-            ?: failure(FontError.InvalidFontData("No supported Unicode cmap subtable was found.", CMAP_LOCATION))
+        if (best != null) {
+            return FontOperationResult.Success(best)
+        }
+        if (bestMacRomanOffset >= 0L) {
+            val subtable = when (val result = subtableSlice(cmapTable, bestMacRomanOffset, bestMacRomanFormat)) {
+                is FontOperationResult.Success -> result.value
+                is FontOperationResult.Failure -> return result
+                is FontOperationResult.Cancelled -> return result
+            }
+            return FontOperationResult.Success(
+                SelectedSubtable(
+                    priority = bestMacRomanPriority,
+                    offset = bestMacRomanOffset,
+                    format = bestMacRomanFormat,
+                    bytes = subtable,
+                    symbolFallback = false,
+                    macRoman = true,
+                ),
+            )
+        }
+        return failure(FontError.InvalidFontData("No supported Unicode cmap subtable was found.", CMAP_LOCATION))
     }
 
     private fun selectVariationSubtable(cmapTable: ByteArray): FontOperationResult<SelectedSubtable?> {
@@ -267,7 +303,6 @@ internal object CmapReader {
     private fun isRelevantUnicodeRecord(platformId: Int, encodingId: Int): Boolean =
         when (platformId) {
             0 -> true
-            1 -> encodingId == 0
             3 -> encodingId == 0 || encodingId == 1 || encodingId == 10
             else -> false
         }
@@ -468,6 +503,12 @@ internal object CmapReader {
             ?: return failure(FontError.InvalidFontData("Format 6 cmap firstCode is truncated.", CMAP_LOCATION))
         val entryCount = readUInt16(subtable, 8)?.toInt()
             ?: return failure(FontError.InvalidFontData("Format 6 cmap entryCount is truncated.", CMAP_LOCATION))
+        if (firstCode + entryCount > 0x10000) {
+            return failure(
+                FontError.InvalidFontData("Format 6 cmap range exceeds the BMP.", CMAP_LOCATION),
+                FontDiagnosticData(observedValue = (firstCode + entryCount).toLong(), limit = 0x10000L),
+            )
+        }
         if (checkedRangeEnd(10L, entryCount.toLong() * 2L, subtable.size) == null) {
             return failure(FontError.InvalidFontData("Format 6 cmap glyphIdArray is truncated.", CMAP_LOCATION))
         }
@@ -813,6 +854,7 @@ private class Format6Mapping(
     private val glyphIds: IntArray,
 ) : CmapMapping {
     override fun glyphIdFor(codePoint: Int): Int {
+        if (codePoint > 0xFFFF) return 0
         val index = codePoint - firstCode
         return if (index in glyphIds.indices) glyphIds[index] else 0
     }
