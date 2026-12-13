@@ -289,6 +289,68 @@ paramètres finaux par défaut. Leurs signatures JVM ont changé : recompiler le
 consommateurs des anciens constructeurs ou points d’entrée ; les appels déjà
 compilés ne sont pas compatibles au niveau binaire.
 
+### Catalogues par en-têtes et sélection portable
+
+`LazyDirectoryFontCatalog` indexe un répertoire sans le lire. `open` ne sonde que
+les en-têtes des fontes et leurs petites tables de métadonnées, avec la validation
+du lecteur travaillant sur les octets : les deux acceptent donc les mêmes fontes.
+Un fichier n’est lu en entier qu’à la première résolution ou réouverture de l’une
+de ses fontes, puis il est retenu par l’instantané. Seuls les fichiers `.ttf`,
+`.otf`, `.ttc` et `.otc` sont indexés ; les conteneurs WOFF et WOFF2 passent par
+`FontDirectoryCatalog`.
+
+```kotlin
+import org.graphiks.kalligraphie.FontCatalogSelector
+import org.graphiks.kalligraphie.FontCatalogSelectorOptions
+import org.graphiks.kalligraphie.LazyDirectoryFontCatalog
+import org.graphiks.kalligraphie.LazyDirectoryFontCatalogOptions
+import org.graphiks.kalligraphie.api.FontOperationResult
+import org.graphiks.kalligraphie.forLazyDirectory
+
+fun <T> requireIndexed(result: FontOperationResult<T>): T = when (result) {
+    is FontOperationResult.Success -> result.value
+    is FontOperationResult.Failure -> error("Font indexing failed: ${result.error}")
+    is FontOperationResult.Cancelled -> error("Font indexing cancelled")
+}
+
+val indexed = requireIndexed(LazyDirectoryFontCatalog.open(
+    LazyDirectoryFontCatalogOptions(LazyDirectoryFontCatalog.defaultSystemRoots()),
+))
+// Une fonte prise dans indexed.faces.
+val faceId = indexed.faces.first().id
+indexed.loadedFileCount() // 0 : rien n’a été lu au-delà des en-têtes
+indexed.coversCodePoint(faceId, 0x3042) // ne lit que la `cmap` de cette fonte
+indexed.languageTags(faceId) // balises `dlng` et `slng` de `meta`, sondées
+
+val selector = FontCatalogSelector.forLazyDirectory(
+    indexed,
+    FontCatalogSelectorOptions(
+        familyAliases = mapOf("sans-serif" to listOf("Helvetica Neue", "Helvetica", "Arial")),
+        includeFamily = { name -> !name.startsWith(".") },
+    ),
+)
+selector.familyNames()
+selector.matchFamilyStyle("sans-serif")
+selector.matchCharacter(family = "sans-serif", bcp47 = listOf("ja"), codePoint = 0x3042)
+```
+
+`FontCatalogSelector` est portable (`commonMain`) et ne possède aucune donnée de
+fonte : le catalogue paresseux lui répond depuis les en-têtes, donc l’appariement ne
+charge rien. Les noms de famille se comparent sans tenir compte de la casse ni des
+espaces internes, l’appariement de style suit la recherche de CSS Fonts 4 pour la
+chasse, la posture et la graisse, les cibles d’alias gardent leur ordre de priorité,
+et un nom rejeté par `includeFamily` n’est atteignable que par un alias, jamais comme
+repli. Le repli par caractère classe les fontes par la première langue BCP 47
+correspondante (une correspondance `dlng` avant `slng` ; les écritures par défaut
+viennent d’une table dérivée de CLDR que `defaultScripts` complète), puis par
+proximité de style.
+
+Chaque fonte, instance et ressource de rendu porte l’identifiant et la génération de
+l’instantané paresseux. `maxSourceBytes` et `maxTotalSourceBytes` bornent ce qui peut
+être lu à la demande. Un fichier modifié après l’ouverture de l’instantané est
+signalé indisponible : rappeler `open` pour actualiser plutôt que réutiliser
+l’instantané.
+
 ### Transport et limites des documents SVG
 
 La route SVG entièrement normalisée décode tous les documents lors de

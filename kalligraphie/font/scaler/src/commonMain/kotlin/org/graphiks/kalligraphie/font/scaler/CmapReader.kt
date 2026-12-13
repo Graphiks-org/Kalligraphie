@@ -804,10 +804,33 @@ internal class UnicodeCmapLookup internal constructor(
         if (glyphId != 0 || !symbolFallback || codePoint > SYMBOL_FALLBACK_LAST_CODE_POINT) return glyphId
         return mapping.glyphIdFor(codePoint + SYMBOL_PRIVATE_USE_OFFSET)
     }
+
+    /**
+     * Sorted, merged inclusive ranges of the code points that resolve to a non-zero glyph. A range may
+     * still hold surrogate code points; a caller that answers for scalar values filters them.
+     */
+    internal fun coveredRanges(): List<IntRange> {
+        val ranges = mapping.coveredRanges()
+        if (!symbolFallback) {
+            return mergeCoveredRanges(ranges)
+        }
+        val withFallback = ArrayList<IntRange>(ranges.size * 2)
+        withFallback += ranges
+        // Latin-1 characters also resolve through U+F0xx, where symbol fonts publish them.
+        for (range in ranges) {
+            val first = maxOf(range.first, SYMBOL_PRIVATE_USE_OFFSET)
+            val last = minOf(range.last, SYMBOL_PRIVATE_USE_OFFSET + SYMBOL_FALLBACK_LAST_CODE_POINT)
+            if (first <= last) withFallback += (first - SYMBOL_PRIVATE_USE_OFFSET)..(last - SYMBOL_PRIVATE_USE_OFFSET)
+        }
+        return mergeCoveredRanges(withFallback)
+    }
 }
 
 internal interface CmapMapping {
     fun glyphIdFor(codePoint: Int): Int
+
+    /** Maximal inclusive ranges of code points this mapping resolves to a non-zero glyph, unsorted. */
+    fun coveredRanges(): List<IntRange>
 }
 
 private class Format4Mapping(
@@ -828,6 +851,8 @@ private class Format4Mapping(
         }
         return 0
     }
+
+    override fun coveredRanges(): List<IntRange> = segments.flatMap { it.coveredRanges() }
 }
 
 private data class Format4Segment(
@@ -838,6 +863,33 @@ private data class Format4Segment(
 ) {
     fun glyphIdFor(codePoint: Int): Int =
         glyphIds?.get(codePoint - startCode) ?: mapWithDelta(codePoint, idDelta)
+
+    fun coveredRanges(): List<IntRange> {
+        val glyphIds = glyphIds
+        if (glyphIds != null) {
+            val ranges = ArrayList<IntRange>()
+            var index = 0
+            while (index < glyphIds.size) {
+                if (glyphIds[index] == 0) {
+                    index++
+                    continue
+                }
+                val first = index
+                while (index < glyphIds.size && glyphIds[index] != 0) index++
+                ranges += (startCode + first)..(startCode + index - 1)
+            }
+            return ranges
+        }
+        // Without a glyph array the glyph is (codePoint + idDelta) mod 65536: it is zero for exactly
+        // one code point of the whole plane, which only matters when the segment addresses it.
+        val unmapped = (-idDelta) and 0xFFFF
+        if (unmapped !in startCode..endCode) return listOf(startCode..endCode)
+        // A face with 65536 glyphs may publish that code point anywhere inside the segment.
+        return listOfNotNull(
+            (startCode until unmapped).takeIf { startCode < unmapped },
+            ((unmapped + 1)..endCode).takeIf { unmapped < endCode },
+        )
+    }
 }
 
 private class Format0MacRomanMapping(
@@ -847,6 +899,9 @@ private class Format0MacRomanMapping(
         val macByte = unicodeToMacRomanByte(codePoint)
         return if (macByte in glyphIds.indices) glyphIds[macByte] else 0
     }
+
+    // Macintosh Roman has no Unicode index to walk, so its single Basic Multilingual Plane page is scanned.
+    override fun coveredRanges(): List<IntRange> = scanCoveredRanges(0, 0xFFFF)
 }
 
 private class Format6Mapping(
@@ -858,6 +913,8 @@ private class Format6Mapping(
         val index = codePoint - firstCode
         return if (index in glyphIds.indices) glyphIds[index] else 0
     }
+
+    override fun coveredRanges(): List<IntRange> = scanCoveredRanges(firstCode, firstCode + glyphIds.size - 1)
 }
 
 private class MacRomanAdapterMapping(
@@ -867,6 +924,8 @@ private class MacRomanAdapterMapping(
         val macByte = unicodeToMacRomanByte(codePoint)
         return if (macByte >= 0) delegate.glyphIdFor(macByte) else 0
     }
+
+    override fun coveredRanges(): List<IntRange> = scanCoveredRanges(0, 0xFFFF)
 }
 
 private data class Format13Group(
@@ -893,6 +952,9 @@ private class Format13Mapping(
         }
         return 0
     }
+
+    override fun coveredRanges(): List<IntRange> =
+        groups.filter { it.glyphId != 0 }.map { it.startCharCode.toInt()..it.endCharCode.toInt() }
 }
 
 private class Format12Mapping(
@@ -912,6 +974,15 @@ private class Format12Mapping(
             }
         }
         return 0
+    }
+
+    override fun coveredRanges(): List<IntRange> = groups.mapNotNull { group ->
+        // A consecutive glyph run meets glyph zero only when the group starts on it.
+        when {
+            group.startGlyphId != 0L -> group.startCharCode.toInt()..group.endCharCode.toInt()
+            group.startCharCode < group.endCharCode -> (group.startCharCode + 1L).toInt()..group.endCharCode.toInt()
+            else -> null
+        }
     }
 }
 
@@ -993,6 +1064,43 @@ private const val FORMAT_14_DEFAULT_RANGE_BYTES = 4L
 private const val FORMAT_14_NON_DEFAULT_MAPPING_BYTES = 5L
 
 private fun mapWithDelta(baseValue: Int, idDelta: Int): Int = (baseValue + idDelta) and 0xFFFF
+
+/** Collects the maximal runs of [first]..[last] that this mapping resolves to a non-zero glyph. */
+private fun CmapMapping.scanCoveredRanges(first: Int, last: Int): List<IntRange> {
+    val ranges = ArrayList<IntRange>()
+    var start = -1
+    for (codePoint in first..last) {
+        if (glyphIdFor(codePoint) != 0) {
+            if (start < 0) start = codePoint
+        } else if (start >= 0) {
+            ranges += start..(codePoint - 1)
+            start = -1
+        }
+    }
+    if (start >= 0) ranges += start..last
+    return ranges
+}
+
+/** Sorts inclusive ranges and merges the ones that overlap or touch. */
+private fun mergeCoveredRanges(ranges: List<IntRange>): List<IntRange> {
+    // Every range may be empty: a valid mapping can draw nothing but its terminal sentinel.
+    val sorted = ranges.filter { !it.isEmpty() }.sortedBy { it.first }
+    if (sorted.isEmpty()) return emptyList()
+    val merged = ArrayList<IntRange>(sorted.size)
+    var first = sorted.first().first
+    var last = sorted.first().last
+    for (range in sorted.drop(1)) {
+        if (range.first <= last + 1) {
+            last = maxOf(last, range.last)
+        } else {
+            merged += first..last
+            first = range.first
+            last = range.last
+        }
+    }
+    merged += first..last
+    return merged
+}
 
 private fun Int.isUnicodeScalar(): Boolean = this in 0..0x10FFFF && this !in 0xD800..0xDFFF
 

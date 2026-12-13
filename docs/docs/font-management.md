@@ -263,6 +263,64 @@ Existing Kotlin calls to `MacosSystemFontCatalogOptions` and
 Their JVM signatures changed: recompile consumers using the old constructors or
 factory entry points; already compiled callers are not binary-compatible.
 
+### Header-only catalogs and portable selection
+
+`LazyDirectoryFontCatalog` indexes a directory without reading it. `open` probes
+only font headers and small metadata tables, through the same validation the
+byte-backed reader applies, so both accept the same faces. A backing file is read
+completely the first time one of its faces is resolved or reopened, and is then
+retained by the snapshot. Only `.ttf`, `.otf`, `.ttc` and `.otc` files are indexed;
+WOFF and WOFF2 containers need `FontDirectoryCatalog`.
+
+```kotlin
+import org.graphiks.kalligraphie.FontCatalogSelector
+import org.graphiks.kalligraphie.FontCatalogSelectorOptions
+import org.graphiks.kalligraphie.LazyDirectoryFontCatalog
+import org.graphiks.kalligraphie.LazyDirectoryFontCatalogOptions
+import org.graphiks.kalligraphie.api.FontOperationResult
+import org.graphiks.kalligraphie.forLazyDirectory
+
+fun <T> requireIndexed(result: FontOperationResult<T>): T = when (result) {
+    is FontOperationResult.Success -> result.value
+    is FontOperationResult.Failure -> error("Font indexing failed: ${result.error}")
+    is FontOperationResult.Cancelled -> error("Font indexing cancelled")
+}
+
+val indexed = requireIndexed(LazyDirectoryFontCatalog.open(
+    LazyDirectoryFontCatalogOptions(LazyDirectoryFontCatalog.defaultSystemRoots()),
+))
+// A face picked from indexed.faces.
+val faceId = indexed.faces.first().id
+indexed.loadedFileCount() // 0: nothing has been read beyond headers
+indexed.coversCodePoint(faceId, 0x3042) // reads only the `cmap` of that face
+indexed.languageTags(faceId) // probed `meta` `dlng` and `slng` tags
+
+val selector = FontCatalogSelector.forLazyDirectory(
+    indexed,
+    FontCatalogSelectorOptions(
+        familyAliases = mapOf("sans-serif" to listOf("Helvetica Neue", "Helvetica", "Arial")),
+        includeFamily = { name -> !name.startsWith(".") },
+    ),
+)
+selector.familyNames()
+selector.matchFamilyStyle("sans-serif")
+selector.matchCharacter(family = "sans-serif", bcp47 = listOf("ja"), codePoint = 0x3042)
+```
+
+`FontCatalogSelector` is portable (`commonMain`) and owns no font data: the lazy
+catalog answers it from headers, so matching loads nothing. Family names compare
+without case or inner whitespace, style matching follows the CSS Fonts 4 search for
+width, posture and weight, alias targets keep their priority order, and a name
+rejected by `includeFamily` is reachable only through an alias and is never a
+fallback. Character fallback ranks faces by the earliest matching BCP 47 language
+(a `dlng` match ahead of an `slng` match; default scripts come from a CLDR-derived
+table that `defaultScripts` extends), then by style proximity.
+
+Every face, instance and render asset carries the identifier and generation of the
+lazy snapshot. `maxSourceBytes` and `maxTotalSourceBytes` bound what may be read on
+demand. A file that changed after the snapshot was opened is reported as
+unavailable: call `open` again to refresh instead of reusing the snapshot.
+
 ### SVG document transport and bounds
 
 The fully normalized SVG route decodes all document bytes while a render

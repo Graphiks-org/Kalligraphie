@@ -11,31 +11,42 @@ public data class TrueTypeCollectionFace(public val faceIndex: Int, public val m
 /** @suppress Bounded collection addressing reusing the standalone TrueType metadata validator. */
 @KalligraphieInternalApi
 public object TrueTypeCollectionReader {
-    private data class CollectionHeader(val count: Long, val completeHeaderEnd: Long)
+    /** @suppress Validated `ttcf` header bounds shared by both readers. */
+    internal data class CollectionHeader(val count: Long, val completeHeaderEnd: Long)
 
-    private fun validateHeader(bytes: ByteArray): FontOperationResult<CollectionHeader> {
+    private fun validateHeader(bytes: ByteArray): FontOperationResult<CollectionHeader> = validateHeader(bytes, bytes.size.toLong())
+
+    /**
+     * Validates the `ttcf` header held in [header] against a source of [sourceSize] bytes.
+     * Byte-backed and header-only (random-access) readers share this stage, so both reject the
+     * same collections: a header is accepted only when it carries at least the bytes its own
+     * offset array (and version 2 `DSIG` record) addresses.
+     */
+    internal fun validateHeader(header: ByteArray, sourceSize: Long): FontOperationResult<CollectionHeader> {
         fun invalid(message: String): FontOperationResult.Failure {
             val error = FontError.InvalidFontData(message)
             return FontOperationResult.Failure(error, listOf(error.toDiagnostic()))
         }
-        if (bytes.size < 12 || bytes.decodeAsciiTag(0) != "ttcf") return invalid("Collection header is truncated or invalid.")
-        val version = readUInt32(bytes, 4)
+        if (header.size < 12 || header.decodeAsciiTag(0) != "ttcf") return invalid("Collection header is truncated or invalid.")
+        val version = readUInt32(header, 4)
         if (version != 0x00010000u && version != 0x00020000u) {
             val error = FontError.UnsupportedContainer("Unsupported collection version.")
             return FontOperationResult.Failure(error, listOf(error.toDiagnostic()))
         }
-        val count = readUInt32(bytes, 8)!!.toLong()
+        val count = readUInt32(header, 8)!!.toLong()
         val headerEnd = 12L + 4L * count
         val completeHeaderEnd = headerEnd + if (version == 0x00020000u) 12L else 0L
-        if (count == 0L || completeHeaderEnd > bytes.size.toLong()) return invalid("Collection offset array exceeds source length.")
+        if (count == 0L || completeHeaderEnd > sourceSize || completeHeaderEnd > header.size.toLong()) {
+            return invalid("Collection offset array exceeds source length.")
+        }
         if (version == 0x00020000u) {
             val position = headerEnd.toInt()
-            val tag = readUInt32(bytes, position)!!
-            val length = readUInt32(bytes, position + 4)!!.toLong()
-            val offset = readUInt32(bytes, position + 8)!!.toLong()
+            val tag = readUInt32(header, position)!!
+            val length = readUInt32(header, position + 4)!!.toLong()
+            val offset = readUInt32(header, position + 8)!!.toLong()
             if (tag == 0u) {
                 if (length != 0L || offset != 0L) return invalid("Absent collection DSIG has nonzero fields.")
-            } else if (tag != 0x44534947u || length == 0L || offset < completeHeaderEnd || offset + length > bytes.size.toLong()) {
+            } else if (tag != 0x44534947u || length == 0L || offset < completeHeaderEnd || offset + length > sourceSize) {
                 return invalid("Collection DSIG range is invalid.")
             }
         }
@@ -44,14 +55,32 @@ public object TrueTypeCollectionReader {
 
     private fun validateFaceDirectoryOffset(bytes: ByteArray, header: CollectionHeader, index: Int): FontOperationResult<Int> {
         val offset = readUInt32(bytes, 12 + 4 * index)!!.toLong()
-        if (offset < header.completeHeaderEnd || offset + 12L > bytes.size.toLong()) {
+        return validateFaceDirectoryOffset(bytes, header, index, readUInt16(bytes, offset.toInt() + 4)?.toInt(), bytes.size.toLong())
+    }
+
+    /**
+     * Validates the bounds of face [index]'s offset table and table directory. [collectionHeader]
+     * holds the validated `ttcf` header and [tableCount] is that face's table count, or `null` when
+     * its offset table cannot be read although it is addressed in bounds. Byte-backed and
+     * header-only readers share this stage, so an unsafe directory range rejects the whole
+     * collection for both; a safely addressed face keeps its own individual metadata result.
+     */
+    internal fun validateFaceDirectoryOffset(
+        collectionHeader: ByteArray,
+        collection: CollectionHeader,
+        index: Int,
+        tableCount: Int?,
+        sourceSize: Long,
+    ): FontOperationResult<Int> {
+        val offset = readUInt32(collectionHeader, 12 + 4 * index)!!.toLong()
+        if (offset < collection.completeHeaderEnd || offset + 12L > sourceSize || tableCount == null) {
             val error = FontError.OutOfBounds("Collection face directory is out of bounds.", FontDiagnosticLocation.Face(index))
-            return FontOperationResult.Failure(error, listOf(error.toDiagnostic(FontDiagnosticData(offset = offset, length = 12L, observedValue = offset + 12L, limit = bytes.size.toLong()))))
+            return FontOperationResult.Failure(error, listOf(error.toDiagnostic(FontDiagnosticData(offset = offset, length = 12L, observedValue = offset + 12L, limit = sourceSize))))
         }
-        val directoryLength = readUInt16(bytes, offset.toInt() + 4)!!.toLong() * 16L
-        if (offset + 12L + directoryLength > bytes.size.toLong()) {
+        val directoryLength = tableCount.toLong() * 16L
+        if (offset + 12L + directoryLength > sourceSize) {
             val error = FontError.OutOfBounds("Collection face directory exceeds source length.", FontDiagnosticLocation.Face(index))
-            return FontOperationResult.Failure(error, listOf(error.toDiagnostic(FontDiagnosticData(offset = offset + 12L, length = directoryLength, observedValue = offset + 12L + directoryLength, limit = bytes.size.toLong()))))
+            return FontOperationResult.Failure(error, listOf(error.toDiagnostic(FontDiagnosticData(offset = offset + 12L, length = directoryLength, observedValue = offset + 12L + directoryLength, limit = sourceSize))))
         }
         return FontOperationResult.Success(offset.toInt())
     }
