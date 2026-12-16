@@ -24,10 +24,12 @@ import org.graphiks.kalligraphie.api.GlyphId
  * only the selected strike's validated source records, never decoded pixels, and never exposes raw
  * sbix bytes to a consumer.
  *
- * [BitmapGlyphIR.originX] and [BitmapGlyphIR.originY] are the record's origin offsets converted to
- * strike pixels and published relative to the glyph design origin. The specification's
- * contour-dependent placement rule (drawing origin without a contour, glyph bounding-box
- * lower-left with one) is a renderer concern and is not applied here.
+ * [BitmapGlyphIR.originX] and [BitmapGlyphIR.originY] are the record's origin offsets, published as
+ * read: integer pixels of the strike, never scaled by ppem / unitsPerEm. FreeType (`ttsbit.c`,
+ * `horiBearingX = originOffsetX`) and CoreText read them the same way, and real strikes scale the
+ * values with their ppem. The specification's contour-dependent placement rule (drawing origin
+ * without a contour, glyph bounding-box lower-left with one) is a renderer concern and is not
+ * applied here.
  */
 @org.graphiks.kalligraphie.api.KalligraphieInternalApi
 public class SbixData internal constructor(
@@ -89,7 +91,7 @@ public class SbixData internal constructor(
  *
  * The route validates every declared strike offset and every covered record in the selected
  * strike. Glyph metrics come from the consumer's `hmtx` advance provider because sbix strikes
- * carry no advance; origins are published as design-unit offsets converted to strike pixels.
+ * carry no advance; origins are published as read, in strike pixels.
  */
 @org.graphiks.kalligraphie.api.KalligraphieInternalApi
 public object SbixReader {
@@ -366,9 +368,11 @@ public object SbixReader {
             val dataOffset = strikeOffset + offsets[glyph]
             val dataEnd = checkedRangeEnd(dataOffset, length, table.size)
                 ?: return invalid("font.sbix.truncated", "sbix glyph data is truncated.", SBIT_TABLE)
-            val originXDesignUnits = readInt16(table, dataOffset.toInt())
+            // Origin offsets are integer pixels of the strike: they are published as read and never
+            // scaled by ppem / unitsPerEm (unlike the `hmtx` advance below).
+            val originOffsetX = readInt16(table, dataOffset.toInt())
                 ?: return invalid("font.sbix.truncated", "sbix glyph record is truncated.", SBIT_TABLE)
-            val originYDesignUnits = readInt16(table, dataOffset.toInt() + 2)
+            val originOffsetY = readInt16(table, dataOffset.toInt() + 2)
                 ?: return invalid("font.sbix.truncated", "sbix glyph record is truncated.", SBIT_TABLE)
             val graphicType = table.decodeAsciiTag(dataOffset.toInt() + ORIGIN_OFFSETS_LENGTH)
             val glyphId = GlyphId(glyph)
@@ -410,8 +414,8 @@ public object SbixReader {
                     kinds[glyph] = RECORD_IMAGE.toByte()
                     if (retain) {
                         retained!![glyph] = RawSbixRecord.Image(
-                            originX = convert(originXDesignUnits, ppem, unitsPerEm),
-                            originY = convert(originYDesignUnits, ppem, unitsPerEm),
+                            originX = originOffsetX,
+                            originY = originOffsetY,
                             metrics = metrics,
                             width = header.width,
                             height = header.height,
@@ -434,8 +438,8 @@ public object SbixReader {
                     duplicateTargets[glyph] = target
                     if (retain) {
                         retained!![glyph] = RawSbixRecord.Duplicate(
-                            originX = convert(originXDesignUnits, ppem, unitsPerEm),
-                            originY = convert(originYDesignUnits, ppem, unitsPerEm),
+                            originX = originOffsetX,
+                            originY = originOffsetY,
                             metrics = metrics,
                             target = target,
                         )

@@ -30,8 +30,9 @@ class SbixReaderTest {
         assertContentEquals(rgba2x2Pixels(), glyph.copyDecodedPixels())
         assertEquals(2, glyph.width)
         assertEquals(2, glyph.height)
-        assertEquals(1, glyph.originX)
-        assertEquals(2, glyph.originY)
+        // The record's origin offsets are pixels of the strike, published as read.
+        assertEquals(64, glyph.originX)
+        assertEquals(128, glyph.originY)
         assertEquals(3, glyph.metrics.advanceX)
         assertEquals(0, glyph.metrics.advanceY)
         assertEquals(BitmapPixelFormat.RGBA_8888, glyph.pixelFormat)
@@ -39,24 +40,21 @@ class SbixReaderTest {
     }
 
     @Test
-    fun convertsDesignUnitOriginsWithRoundHalfAwayFromZero() {
-        val positive = sbixTable(
+    fun publishesRecordOriginOffsetsAsStrikePixels() {
+        val strikes = sbixTable(
             1,
             SbixStrikeSpec(16, listOf(pngGlyph(originX = 24))),
             SbixStrikeSpec(64, listOf(pngGlyph(originX = 24))),
-            SbixStrikeSpec(128, listOf(pngGlyph(originX = 24))),
+            SbixStrikeSpec(128, listOf(pngGlyph(originX = -24, originY = 5))),
         )
-        val negative = sbixTable(1, SbixStrikeSpec(128, listOf(pngGlyph(originX = -24))))
-        val ties = sbixTable(2, SbixStrikeSpec(100, listOf(pngGlyph(originX = 5), pngGlyph(originX = -5))))
 
-        assertEquals(0, decoded(value(SbixReader.read(positive, 1, 1_000, { 0 }, profile(ppem = 16))).decode(GlyphId(0))).originX)
-        assertEquals(2, decoded(value(SbixReader.read(positive, 1, 1_000, { 0 }, profile(ppem = 64))).decode(GlyphId(0))).originX)
-        assertEquals(3, decoded(value(SbixReader.read(positive, 1, 1_000, { 0 }, profile(ppem = 128))).decode(GlyphId(0))).originX)
-        assertEquals(-3, decoded(value(SbixReader.read(negative, 1, 1_000, { 0 }, profile(ppem = 128))).decode(GlyphId(0))).originX)
-
-        val tieData = value(SbixReader.read(ties, 2, 1_000, { 0 }, profile(ppem = 100)))
-        assertEquals(1, decoded(tieData.decode(GlyphId(0))).originX)
-        assertEquals(-1, decoded(tieData.decode(GlyphId(1))).originX)
+        // The record's offsets are pixels of the strike: they are never scaled by ppem / unitsPerEm, whatever the
+        // strike. FreeType (`ttsbit.c`: `horiBearingX = originOffsetX`) and CoreText read them the same way.
+        assertEquals(24, decoded(value(SbixReader.read(strikes, 1, 1_000, { 0 }, profile(ppem = 16))).decode(GlyphId(0))).originX)
+        assertEquals(24, decoded(value(SbixReader.read(strikes, 1, 1_000, { 0 }, profile(ppem = 64))).decode(GlyphId(0))).originX)
+        val at128 = decoded(value(SbixReader.read(strikes, 1, 1_000, { 0 }, profile(ppem = 128))).decode(GlyphId(0)))
+        assertEquals(-24, at128.originX)
+        assertEquals(5, at128.originY)
     }
 
     @Test
@@ -89,8 +87,8 @@ class SbixReaderTest {
         assertContentEquals(source.copyDecodedPixels(), dupe.copyDecodedPixels())
         assertEquals(2, dupe.width)
         assertEquals(2, dupe.height)
-        assertEquals(2, dupe.originX)
-        assertEquals(1, dupe.originY)
+        assertEquals(128, dupe.originX)
+        assertEquals(64, dupe.originY)
         assertEquals(3, dupe.metrics.advanceX)
     }
 
@@ -113,7 +111,7 @@ class SbixReaderTest {
         val chained = decoded(data.decode(GlyphId(2)))
 
         assertContentEquals(source.copyDecodedPixels(), chained.copyDecodedPixels())
-        assertEquals(3, chained.originX)
+        assertEquals(192, chained.originX)
         assertEquals(0, chained.originY)
     }
 
