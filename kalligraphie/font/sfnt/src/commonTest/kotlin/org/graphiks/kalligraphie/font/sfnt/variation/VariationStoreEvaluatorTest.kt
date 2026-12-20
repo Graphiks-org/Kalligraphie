@@ -244,6 +244,71 @@ class VariationStoreEvaluatorTest {
     }
 
     @Test
+    fun readsTheShortDeltasOfALongWordRowAsInt16() {
+        // LONG_WORDS selects int32 word deltas and int16 short deltas, never int8.
+        val store = success(
+            VariationStoreEvaluator.read(
+                storeWithDeltas(
+                    regions = listOf(intArrayOf(0x0000, 0x4000, 0x4000), intArrayOf(0xC000, 0xC000, 0x0000)),
+                    regionIndexes = intArrayOf(0, 1),
+                    deltas = listOf(intArrayOf(70_000, -32_768)),
+                    longWords = true,
+                    wordCount = 1,
+                ),
+                0,
+                "COLR",
+                includeDeltas = true,
+            ),
+        )
+
+        assertContentEquals(intArrayOf(70_000, -32_768), store.deltaRow(0, 0))
+        assertEquals(70_000.0, VariationStoreEvaluator.delta(store, 0, 0, listOf(1.0)))
+        assertEquals(-32_768.0, VariationStoreEvaluator.delta(store, 0, 0, listOf(-1.0)))
+    }
+
+    @Test
+    fun keepsLongWordRowsAlignedWhenShortDeltasAreInt16() {
+        // A long-word row spans wordCount * 4 + (regionIndexCount - wordCount) * 2 bytes; a one-byte
+        // short delta would shift every following row by one column.
+        val store = success(
+            VariationStoreEvaluator.read(
+                storeWithDeltas(
+                    regions = listOf(intArrayOf(0x0000, 0x4000, 0x4000), intArrayOf(0xC000, 0xC000, 0x0000)),
+                    regionIndexes = intArrayOf(0, 1),
+                    deltas = listOf(intArrayOf(70_000, -32_768), intArrayOf(-70_000, 32_767), intArrayOf(5, -1)),
+                    longWords = true,
+                    wordCount = 1,
+                ),
+                0,
+                "COLR",
+                includeDeltas = true,
+            ),
+        )
+
+        assertEquals(3, store.itemCountAt(0))
+        assertContentEquals(intArrayOf(70_000, -32_768), store.deltaRow(0, 0))
+        assertContentEquals(intArrayOf(-70_000, 32_767), store.deltaRow(0, 1))
+        assertContentEquals(intArrayOf(5, -1), store.deltaRow(0, 2))
+    }
+
+    @Test
+    fun rejectsALongWordRowThatRunsPastTheTable() {
+        val bytes = storeWithDeltas(
+            regions = listOf(intArrayOf(0x0000, 0x4000, 0x4000), intArrayOf(0xC000, 0xC000, 0x0000)),
+            regionIndexes = intArrayOf(0, 1),
+            deltas = listOf(intArrayOf(70_000, -32_768)),
+            longWords = true,
+            wordCount = 1,
+        )
+        val truncated = bytes.copyOf(bytes.size - 1)
+
+        val failure = assertIs<FontOperationResult.Failure>(
+            VariationStoreEvaluator.read(truncated, 0, "COLR", includeDeltas = true),
+        )
+        assertEquals("font.variation.truncated-store", failure.error.code)
+    }
+
+    @Test
     fun signExtendsTheTrailingByteDeltas() {
         val store = success(
             VariationStoreEvaluator.read(
@@ -439,7 +504,10 @@ private fun storeWithDeltas(
         for (position in 0 until wordCount) {
             if (longWords) u32(row[position]) else u16(row[position] and 0xFFFF)
         }
-        for (position in wordCount until row.size) u8(row[position] and 0xFF)
+        // The short deltas of a long-word row are int16; only a short-word row uses bytes.
+        for (position in wordCount until row.size) {
+            if (longWords) u16(row[position] and 0xFFFF) else u8(row[position] and 0xFF)
+        }
     }
     return out.toByteArray()
 }

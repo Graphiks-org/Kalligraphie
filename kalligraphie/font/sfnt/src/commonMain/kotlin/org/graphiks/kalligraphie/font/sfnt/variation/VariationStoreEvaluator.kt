@@ -96,9 +96,11 @@ public class VariationStore internal constructor(
  * `font.variation.truncated-store`, malformed region references fail with
  * `font.variation.invalid-store`, and a breach of [limits] reuses `font.resource-limit-exceeded`.
  * When [includeDeltas] is true each item variation data subtable's packed delta rows are decoded and
- * retained (the `longWords` flag selects int32/int16 word deltas, the remainder are sign-extended
- * int8); when false the rows are skipped, which is the CFF2 path. A malformed delta row fails with
- * `font.variation.invalid-store` or `font.variation.truncated-store`.
+ * retained: a row holds `wordDeltaCount` word deltas followed by short deltas. Without the `longWords`
+ * flag the words are int16 and the short deltas sign-extended int8; with it, the words are int32 and the
+ * short deltas int16 — the flag never turns a short delta into a byte. When false the rows are skipped,
+ * which is the CFF2 path. A malformed delta row fails with `font.variation.invalid-store` or
+ * `font.variation.truncated-store`.
  */
 @org.graphiks.kalligraphie.api.KalligraphieInternalApi
 public object VariationStoreEvaluator {
@@ -256,7 +258,9 @@ public object VariationStoreEvaluator {
                 )
             }
             val wordSize = if (longWords) 4 else 2
-            val bytesPerRow = wordCount.toLong() * wordSize.toLong() + (regionIndexCount - wordCount).toLong()
+            val shortSize = if (longWords) 2 else 1
+            val bytesPerRow = wordCount.toLong() * wordSize.toLong() +
+                (regionIndexCount - wordCount).toLong() * shortSize.toLong()
             val rowsEnd = dataEnd + itemCount.toLong() * bytesPerRow
             if (rowsEnd - offset > limits.maxSourceBytes.toLong()) {
                 return variationLimitFailure("Item variation store spans ${rowsEnd - offset} bytes.", tag)
@@ -281,8 +285,13 @@ public object VariationStoreEvaluator {
                     cursor += wordSize
                 }
                 for (position in wordCount until regionIndexCount) {
-                    row[position] = bytes[cursor].toInt()
-                    cursor += 1
+                    row[position] = if (longWords) {
+                        readInt16(bytes, cursor)
+                            ?: return truncated("Item variation data delta sets are truncated.", tag)
+                    } else {
+                        bytes[cursor].toInt()
+                    }
+                    cursor += shortSize
                 }
                 rows.add(row)
             }
