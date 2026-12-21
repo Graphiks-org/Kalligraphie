@@ -1,9 +1,11 @@
 package org.graphiks.kalligraphie
 
+import org.graphiks.kalligraphie.api.CpalPaletteOverride
 import org.graphiks.kalligraphie.api.FontAccessRequirementsSnapshot
 import org.graphiks.kalligraphie.api.FontError
 import org.graphiks.kalligraphie.api.FontFace
 import org.graphiks.kalligraphie.api.FontOperationResult
+import org.graphiks.kalligraphie.api.FontRenderVariantSnapshot
 import org.graphiks.kalligraphie.api.FontSourceProvenance
 import org.graphiks.kalligraphie.api.GlyphColor
 import kotlin.test.Test
@@ -35,6 +37,27 @@ class CpalPaletteAccessTest {
         val color = openFace(BUNGEE_FIXTURE)
         val negative = assertIs<FontOperationResult.Failure>(color.cpalPalette(-1))
         assertIs<FontError.InvalidFontData>(negative.error)
+    }
+
+    @Test
+    fun effectiveCpalPaletteAppliesTheOverridesOfTheVariant() {
+        val face = openFace(BUNGEE_FIXTURE)
+
+        // Palette 0 declares (201, 9, 0) and (255, 149, 128): the variant replaces its second entry.
+        val overridden = success(
+            face.effectiveCpalPalette(
+                FontRenderVariantSnapshot(cpalPaletteOverrides = listOf(CpalPaletteOverride(1, GlyphColor(0, 0, 255, 255)))),
+            ),
+        )
+        assertEquals(0, overridden.index)
+        assertEquals(listOf(GlyphColor(201, 9, 0), GlyphColor(0, 0, 255)), overridden.colors)
+
+        val second = success(face.effectiveCpalPalette(FontRenderVariantSnapshot(cpalPaletteIndex = 1)))
+        assertEquals(1, second.index)
+        assertEquals(listOf(GlyphColor(255, 255, 255), GlyphColor(232, 232, 231)), second.colors)
+
+        val unavailable = assertIs<FontOperationResult.Failure>(face.effectiveCpalPalette(FontRenderVariantSnapshot(cpalPaletteIndex = 9)))
+        assertIs<FontError.UnsupportedRepresentationProfile>(unavailable.error)
     }
 
     private fun openFace(path: String): FontFace {

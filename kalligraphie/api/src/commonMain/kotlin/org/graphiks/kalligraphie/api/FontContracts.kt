@@ -135,15 +135,36 @@ public interface FontFace {
     /**
      * Returns the `CPAL` palette declared at [index], in entry order, as an immutable snapshot.
      *
+     * The palette is the declared one, before any render-variant override; [effectiveCpalPalette]
+     * returns the palette a variant paints with. The table is read with the library's default
+     * `CPAL` limits (256 palettes, 4 096 entries per palette, 65 536 color records, 256 KiB of
+     * decoded palettes).
+     *
      * A negative [index] fails with [FontError.InvalidFontData]. A face without a `CPAL` table
      * and an [index] beyond the last declared palette fail with
-     * `FontError.UnsupportedRepresentationProfile`.
+     * `FontError.UnsupportedRepresentationProfile`. A malformed or oversized table fails with
+     * `FontError.FontDataFailure` or `FontError.ResourceLimitExceeded`.
      *
      * The default body is a placeholder for faces that do not expose a CPAL palette; it always
      * fails rather than reading any table.
      */
     public fun cpalPalette(index: Int): FontOperationResult<CpalPaletteSnapshot> =
         unsupportedContractOperation("This font face does not expose a CPAL palette.")
+
+    /**
+     * Returns the palette a render variant paints with: the palette that [variant] selects
+     * (`null` selects palette 0) with the overrides of the variant applied.
+     *
+     * The result is an immutable snapshot of the effective palette, in entry order. It fails
+     * exactly as [cpalPalette] does.
+     */
+    public fun effectiveCpalPalette(variant: FontRenderVariantSnapshot): FontOperationResult<CpalPaletteSnapshot> =
+        when (val palette = cpalPalette(variant.cpalPaletteIndex ?: 0)) {
+            is FontOperationResult.Success ->
+                FontOperationResult.Success(CpalPaletteSnapshot(palette.value.index, variant.resolvePalette(palette.value.colors)))
+            is FontOperationResult.Failure -> palette
+            is FontOperationResult.Cancelled -> palette
+        }
 }
 
 /** Slant classification declared by a font face. */
