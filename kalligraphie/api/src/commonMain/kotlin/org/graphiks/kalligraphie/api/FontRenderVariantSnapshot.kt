@@ -65,6 +65,14 @@ public fun resolveCpalPalette(palette: List<GlyphColor>, overrides: List<CpalPal
     return resolved.immutableListSnapshot()
 }
 
+/** Effective overrides: the last override of each entry wins, sorted by entry index. */
+private fun List<CpalPaletteOverride>.effectiveOverrides(): List<CpalPaletteOverride> =
+    associate { entry -> entry.index to entry.color }
+        .entries
+        .sortedBy { it.key }
+        .map { entry -> CpalPaletteOverride(entry.key, entry.value) }
+        .immutableListSnapshot()
+
 /**
  * Geometry-neutral visual selection used while materializing a font asset.
  *
@@ -75,7 +83,8 @@ public fun resolveCpalPalette(palette: List<GlyphColor>, overrides: List<CpalPal
  *
  * The class is written by hand instead of `data class` so that [cpalPaletteOverrides] can be an
  * immutable copy of the caller's list. Equality, `toString`, `copy`, and the `componentN`
- * functions keep the `data class` contract.
+ * functions keep the `data class` contract. Two snapshots that paint the same colors are equal
+ * and share the same [key].
  */
 public class FontRenderVariantSnapshot(
     /** Zero-based CPAL palette index selected for a color glyph, or `null` for the font default. */
@@ -84,8 +93,11 @@ public class FontRenderVariantSnapshot(
     public val foregroundColor: GlyphColor? = null,
     cpalPaletteOverrides: List<CpalPaletteOverride> = emptyList(),
 ) {
-    /** Overrides applied to the selected palette, in application order. Empty by default. */
-    public val cpalPaletteOverrides: List<CpalPaletteOverride> = cpalPaletteOverrides.immutableListSnapshot()
+    /**
+     * Overrides applied to the selected palette, as an immutable list of the effective overrides:
+     * the last override of each entry wins, sorted by entry index. Empty by default.
+     */
+    public val cpalPaletteOverrides: List<CpalPaletteOverride> = cpalPaletteOverrides.effectiveOverrides()
 
     init {
         require(cpalPaletteIndex == null || cpalPaletteIndex >= 0) { "CPAL palette index must be non-negative." }
@@ -93,11 +105,11 @@ public class FontRenderVariantSnapshot(
 
     /**
      * Canonical key for this geometry-neutral selection. An override-free selection keeps its
-     * historical key; overrides append the entries after the later-wins resolution, sorted by
-     * index.
+     * historical key; overrides append the effective overrides, sorted by index.
      */
     public val key: FontRenderVariantKey =
-        if (cpalPaletteIndex == null && foregroundColor == null && cpalPaletteOverrides.isEmpty()) {
+        // `this.` matters: inside an initializer the constructor parameter of the same name is still in scope.
+        if (cpalPaletteIndex == null && foregroundColor == null && this.cpalPaletteOverrides.isEmpty()) {
             FontRenderVariantKey.default
         } else {
             FontRenderVariantKey(
@@ -106,17 +118,12 @@ public class FontRenderVariantSnapshot(
                     append(cpalPaletteIndex ?: "default")
                     append(";foreground:")
                     foregroundColor?.let { color -> append("${color.red},${color.green},${color.blue},${color.alpha}") } ?: append("none")
-                    if (cpalPaletteOverrides.isNotEmpty()) {
+                    if (this@FontRenderVariantSnapshot.cpalPaletteOverrides.isNotEmpty()) {
                         append(";overrides:")
                         append(
-                            cpalPaletteOverrides
-                                // `associate` keeps the last override of an index; a sorted map is JVM-only.
-                                .associate { entry -> entry.index to entry.color }
-                                .entries
-                                .sortedBy { it.key }
-                                .joinToString("|") { entry ->
-                                    "${entry.key}:${entry.value.red},${entry.value.green},${entry.value.blue},${entry.value.alpha}"
-                                },
+                            this@FontRenderVariantSnapshot.cpalPaletteOverrides.joinToString("|") { entry ->
+                                "${entry.index}:${entry.color.red},${entry.color.green},${entry.color.blue},${entry.color.alpha}"
+                            },
                         )
                     }
                 },
@@ -133,10 +140,13 @@ public class FontRenderVariantSnapshot(
         cpalPaletteOverrides: List<CpalPaletteOverride> = this.cpalPaletteOverrides,
     ): FontRenderVariantSnapshot = FontRenderVariantSnapshot(cpalPaletteIndex, foregroundColor, cpalPaletteOverrides)
 
+    /** First component: the selected CPAL palette index, or `null` for the font default. */
     public operator fun component1(): Int? = cpalPaletteIndex
 
+    /** Second component: the exact foreground color, or `null` when absent. */
     public operator fun component2(): GlyphColor? = foregroundColor
 
+    /** Third component: the effective overrides applied to the selected palette. */
     public operator fun component3(): List<CpalPaletteOverride> = cpalPaletteOverrides
 
     override fun equals(other: Any?): Boolean =
