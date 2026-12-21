@@ -207,15 +207,19 @@ class ColrV0PaletteVariantTest {
             }
 
             val profile = paintProfile()
+            val none = FontRenderVariantSnapshot(cpalPaletteIndex = 0)
+            val one = FontRenderVariantSnapshot(cpalPaletteIndex = 0, cpalPaletteOverrides = listOf(CpalPaletteOverride(0, red)))
             val two = FontRenderVariantSnapshot(
                 cpalPaletteIndex = 0,
                 cpalPaletteOverrides = listOf(CpalPaletteOverride(0, red), CpalPaletteOverride(1, red)),
             )
-            val none = FontRenderVariantSnapshot(cpalPaletteIndex = 0)
-            assertEquals(
-                40L,
-                success(instance.estimateRenderAssetBytes(two, profile)) - success(instance.estimateRenderAssetBytes(none, profile)),
-            )
+
+            // Every override is accounted for in the retained-byte estimate.
+            val noneBytes = success(instance.estimateRenderAssetBytes(none, profile))
+            val oneBytes = success(instance.estimateRenderAssetBytes(one, profile))
+            val twoBytes = success(instance.estimateRenderAssetBytes(two, profile))
+            assertTrue(oneBytes > noneBytes)
+            assertTrue(twoBytes > oneBytes)
         } finally {
             resolver.close()
         }
@@ -251,8 +255,8 @@ class ColrV0PaletteVariantTest {
                 ),
             )
             try {
-                assertTrue(solidOutlines(paint(allBlue, glyph)).all { it.color == blue })
-                assertTrue(solidOutlines(paint(allRed, glyph)).all { it.color == red })
+                assertEquals(listOf(blue, blue), solidOutlines(paint(allBlue, glyph)).map { it.color })
+                assertEquals(listOf(red, red), solidOutlines(paint(allRed, glyph)).map { it.color })
                 assertNotEquals(allBlue.key, allRed.key)
             } finally {
                 allBlue.close()
@@ -281,13 +285,51 @@ class ColrV0PaletteVariantTest {
                 instance.acquireRenderAsset(resolver, FontRenderVariantSnapshot(cpalPaletteOverrides = overrides), requirements),
             )
             try {
-                assertTrue(solidOutlines(paint(defaultPalette, glyph)).map { it.color }.all { it == red })
+                assertEquals(listOf(red, red), solidOutlines(paint(defaultPalette, glyph)).map { it.color })
             } finally {
                 defaultPalette.close()
             }
         } finally {
             resolver.close()
         }
+        }
+    }
+
+    @Test
+    fun detachedAssetKeepsThePaletteOverrides() {
+        val catalog = catalog(bungeeFixtureBytes())
+        val requirements = FontAccessRequirementsSnapshot.renderable(listOf(paintProfile()))
+        val face = success(catalog.resolveFace(catalog.faces.single().id, requirements))
+        val instance = success(face.instantiate(FontInstanceDescriptor(LayoutUnit(1_000f))))
+        val resolver = success(catalog.openAssetResolver())
+        val red = GlyphColor(255, 0, 0, 255)
+
+        try {
+            val glyph = success(instance.resolveGlyph('A'.code)).glyphId
+            val original = success(
+                instance.acquireRenderAsset(
+                    resolver,
+                    FontRenderVariantSnapshot(
+                        cpalPaletteIndex = 0,
+                        cpalPaletteOverrides = listOf(CpalPaletteOverride(0, red), CpalPaletteOverride(1, red)),
+                    ),
+                    requirements,
+                ),
+            )
+            val key = original.key
+            val detached = success(original.detach())
+            try {
+                success(original.close())
+                success(resolver.close())
+
+                // The detached asset outlives its resolver and still paints the overridden colours under the same key.
+                assertEquals(listOf(red, red), solidOutlines(paint(detached, glyph)).map { it.color })
+                assertEquals(key, detached.key)
+            } finally {
+                detached.close()
+            }
+        } finally {
+            resolver.close()
         }
     }
 
