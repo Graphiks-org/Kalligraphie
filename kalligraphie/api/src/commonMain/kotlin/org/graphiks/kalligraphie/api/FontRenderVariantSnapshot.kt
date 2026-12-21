@@ -110,10 +110,13 @@ public class FontRenderVariantSnapshot(
                         append(";overrides:")
                         append(
                             cpalPaletteOverrides
+                                // `associate` keeps the last override of an index; a sorted map is JVM-only.
                                 .associate { entry -> entry.index to entry.color }
-                                .toSortedMap()
                                 .entries
-                                .joinToString("|") { (index, color) -> "$index:${color.red},${color.green},${color.blue},${color.alpha}" },
+                                .sortedBy { it.key }
+                                .joinToString("|") { entry ->
+                                    "${entry.key}:${entry.value.red},${entry.value.green},${entry.value.blue},${entry.value.alpha}"
+                                },
                         )
                     }
                 },
