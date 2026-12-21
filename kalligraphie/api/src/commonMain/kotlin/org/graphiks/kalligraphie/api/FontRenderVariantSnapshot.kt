@@ -27,25 +27,77 @@ public class CpalPaletteSnapshot(
 }
 
 /**
+ * One replacement applied to a selected CPAL palette.
+ *
+ * An override replaces the palette entry at [index] with [color]. A later override of the same
+ * entry replaces an earlier one, and an override whose entry is absent from the palette is not
+ * applied — the palette override rule of `SkFontArguments`.
+ */
+public class CpalPaletteOverride(
+    /** Zero-based index of the replaced entry in the selected CPAL palette. */
+    public val index: Int,
+    /** Color replacing the palette entry. */
+    public val color: GlyphColor,
+) {
+    init {
+        require(index >= 0) { "CPAL palette override index must be non-negative." }
+    }
+
+    override fun equals(other: Any?): Boolean = other is CpalPaletteOverride && index == other.index && color == other.color
+
+    override fun hashCode(): Int = 31 * index + color.hashCode()
+
+    override fun toString(): String = "CpalPaletteOverride(index=$index, color=$color)"
+}
+
+/**
+ * Applies [overrides] to [palette] in list order: each override replaces the entry of its index,
+ * an override whose index is out of range is ignored, and a later override of the same index wins.
+ *
+ * Returns [palette] itself when [overrides] is empty, otherwise a new immutable list.
+ */
+public fun resolveCpalPalette(palette: List<GlyphColor>, overrides: List<CpalPaletteOverride>): List<GlyphColor> {
+    if (overrides.isEmpty()) return palette
+    val resolved = palette.toMutableList()
+    for (entry in overrides) {
+        if (entry.index < resolved.size) resolved[entry.index] = entry.color
+    }
+    return resolved.immutableListSnapshot()
+}
+
+/**
  * Geometry-neutral visual selection used while materializing a font asset.
  *
- * The snapshot selects one CPAL palette and an exact foreground color without adding renderer
- * effects such as stroke, shadow, hinting, or device transforms. Its [key] participates in
- * glyph-representation and certificate identity but never in shaping or text geometry.
+ * The snapshot selects one CPAL palette, an exact foreground color, and the overrides applied to
+ * that palette, without adding renderer effects such as stroke, shadow, hinting, or device
+ * transforms. Its [key] participates in glyph-representation and certificate identity but never
+ * in shaping or text geometry.
+ *
+ * The class is written by hand instead of `data class` so that [cpalPaletteOverrides] can be an
+ * immutable copy of the caller's list. Equality, `toString`, `copy`, and the `componentN`
+ * functions keep the `data class` contract.
  */
-public data class FontRenderVariantSnapshot(
+public class FontRenderVariantSnapshot(
     /** Zero-based CPAL palette index selected for a color glyph, or `null` for the font default. */
     public val cpalPaletteIndex: Int? = null,
     /** Exact foreground color used where an OpenType paint route requests it, or `null` when absent. */
     public val foregroundColor: GlyphColor? = null,
+    cpalPaletteOverrides: List<CpalPaletteOverride> = emptyList(),
 ) {
+    /** Overrides applied to the selected palette, in application order. Empty by default. */
+    public val cpalPaletteOverrides: List<CpalPaletteOverride> = cpalPaletteOverrides.immutableListSnapshot()
+
     init {
         require(cpalPaletteIndex == null || cpalPaletteIndex >= 0) { "CPAL palette index must be non-negative." }
     }
 
-    /** Canonical key for this geometry-neutral selection. */
+    /**
+     * Canonical key for this geometry-neutral selection. An override-free selection keeps its
+     * historical key; overrides append the entries after the later-wins resolution, sorted by
+     * index.
+     */
     public val key: FontRenderVariantKey =
-        if (cpalPaletteIndex == null && foregroundColor == null) {
+        if (cpalPaletteIndex == null && foregroundColor == null && cpalPaletteOverrides.isEmpty()) {
             FontRenderVariantKey.default
         } else {
             FontRenderVariantKey(
@@ -54,11 +106,52 @@ public data class FontRenderVariantSnapshot(
                     append(cpalPaletteIndex ?: "default")
                     append(";foreground:")
                     foregroundColor?.let { color -> append("${color.red},${color.green},${color.blue},${color.alpha}") } ?: append("none")
+                    if (cpalPaletteOverrides.isNotEmpty()) {
+                        append(";overrides:")
+                        append(
+                            cpalPaletteOverrides
+                                .associate { entry -> entry.index to entry.color }
+                                .toSortedMap()
+                                .entries
+                                .joinToString("|") { (index, color) -> "$index:${color.red},${color.green},${color.blue},${color.alpha}" },
+                        )
+                    }
                 },
             )
         }
 
-    /** Default visual selection with no explicit palette or foreground color. */
+    /** Applies [cpalPaletteOverrides] to [palette]; returns [palette] itself when there are none. */
+    public fun resolvePalette(palette: List<GlyphColor>): List<GlyphColor> = resolveCpalPalette(palette, cpalPaletteOverrides)
+
+    /** Copies this selection, replacing each component that is given. */
+    public fun copy(
+        cpalPaletteIndex: Int? = this.cpalPaletteIndex,
+        foregroundColor: GlyphColor? = this.foregroundColor,
+        cpalPaletteOverrides: List<CpalPaletteOverride> = this.cpalPaletteOverrides,
+    ): FontRenderVariantSnapshot = FontRenderVariantSnapshot(cpalPaletteIndex, foregroundColor, cpalPaletteOverrides)
+
+    public operator fun component1(): Int? = cpalPaletteIndex
+
+    public operator fun component2(): GlyphColor? = foregroundColor
+
+    public operator fun component3(): List<CpalPaletteOverride> = cpalPaletteOverrides
+
+    override fun equals(other: Any?): Boolean =
+        other is FontRenderVariantSnapshot &&
+            cpalPaletteIndex == other.cpalPaletteIndex &&
+            foregroundColor == other.foregroundColor &&
+            cpalPaletteOverrides == other.cpalPaletteOverrides
+
+    override fun hashCode(): Int {
+        var result = cpalPaletteIndex.hashCode()
+        result = 31 * result + foregroundColor.hashCode()
+        return 31 * result + cpalPaletteOverrides.hashCode()
+    }
+
+    override fun toString(): String =
+        "FontRenderVariantSnapshot(cpalPaletteIndex=$cpalPaletteIndex, foregroundColor=$foregroundColor, cpalPaletteOverrides=$cpalPaletteOverrides)"
+
+    /** Default visual selection with no explicit palette, foreground color, or override. */
     public companion object {
         /** Standard geometry-neutral default variant. */
         public val default: FontRenderVariantSnapshot = FontRenderVariantSnapshot()
