@@ -3,6 +3,7 @@
 package org.graphiks.kalligraphie.font.core
 
 import org.graphiks.kalligraphie.api.CancellationToken
+import org.graphiks.kalligraphie.api.CpalPaletteOverride
 import org.graphiks.kalligraphie.api.CpalPaletteSnapshot
 import org.graphiks.kalligraphie.api.FontAccessRequirementsSnapshot
 import org.graphiks.kalligraphie.api.FontAssetResolverHandle
@@ -47,6 +48,7 @@ import org.graphiks.kalligraphie.api.GlyphRepresentation
 import org.graphiks.kalligraphie.api.GlyphRepresentationKey
 import org.graphiks.kalligraphie.api.GlyphRepresentationProfileKey
 import org.graphiks.kalligraphie.api.GlyphResolution
+import org.graphiks.kalligraphie.api.resolveCpalPalette
 import org.graphiks.kalligraphie.api.sortedDiagnostics
 import org.graphiks.kalligraphie.api.toDiagnostic
 import org.graphiks.kalligraphie.font.glyph.OutlineMaterializer
@@ -551,6 +553,7 @@ internal data class TrueTypeFontInstance(
                                                         colorData = resolvedColorData,
                                                         paletteIndex = resolvedColorData?.let { paletteIndex },
                                                         foregroundColor = renderVariant.foregroundColor ?: GlyphColor(0, 0, 0),
+                                                        paletteOverrides = renderVariant.cpalPaletteOverrides,
                                                     ),
                                                 )
 
@@ -591,6 +594,7 @@ internal data class TrueTypeFontInstance(
                                             colorData = resolvedColorData,
                                             paletteIndex = paletteIndex,
                                             foregroundColor = renderVariant.foregroundColor ?: GlyphColor(0, 0, 0),
+                                            paletteOverrides = renderVariant.cpalPaletteOverrides,
                                         ),
                                     )
                                     }
@@ -996,6 +1000,7 @@ internal class SvgOpenTypeRenderAssetHandle(
     private val colorData: ColrCpalV0Data?,
     private val paletteIndex: Int?,
     private val foregroundColor: GlyphColor,
+    private val paletteOverrides: List<CpalPaletteOverride>,
 ) : FontRenderAssetHandle {
     private val lifecycle = FontHandleLifecycle(::releaseResourceLease)
 
@@ -1016,6 +1021,7 @@ internal class SvgOpenTypeRenderAssetHandle(
                     colorData = colorData,
                     paletteIndex = paletteIndex,
                     foregroundColor = foregroundColor,
+                    paletteOverrides = paletteOverrides,
                 ),
             )
         } finally {
@@ -1067,7 +1073,7 @@ internal class SvgOpenTypeRenderAssetHandle(
                         preparedFont = preparedFont,
                         profile = profile,
                         layers = colorLayers,
-                        palette = requireNotNull(colorData).palette(requireNotNull(paletteIndex)),
+                        palette = resolveCpalPalette(requireNotNull(colorData).palette(requireNotNull(paletteIndex)), paletteOverrides),
                         foregroundColor = foregroundColor,
                         glyphId = glyphId,
                         normalizedAxes = key.fontInstanceKey.geometry.normalizedAxes,
@@ -1149,8 +1155,9 @@ internal class ColrV0RenderAssetHandle(
     private val colorData: ColrCpalV0Data,
     private val paletteIndex: Int,
     private val foregroundColor: GlyphColor,
+    private val paletteOverrides: List<CpalPaletteOverride>,
 ) : FontRenderAssetHandle {
-    private val palette: List<GlyphColor> = colorData.palette(paletteIndex)
+    private val palette: List<GlyphColor> = resolveCpalPalette(colorData.palette(paletteIndex), paletteOverrides)
     private val lifecycle = FontHandleLifecycle(::releaseResourceLease)
 
     override fun detach(): FontOperationResult<FontRenderAssetHandle> {
@@ -1168,6 +1175,7 @@ internal class ColrV0RenderAssetHandle(
                     colorData = colorData,
                     paletteIndex = paletteIndex,
                     foregroundColor = foregroundColor,
+                    paletteOverrides = paletteOverrides,
                 ),
             )
         } finally {

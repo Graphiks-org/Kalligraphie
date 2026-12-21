@@ -952,6 +952,7 @@ private fun GlyphRepresentationProfile.estimatedRetainedBytes(): Long = when (th
 
 private fun FontRenderVariantSnapshot.estimatedRetainedBytes(): Long =
     40L.saturatingAdd(if (foregroundColor == null) 0L else 16L)
+        .saturatingAdd(cpalPaletteOverrides.size.toLong().saturatingMultiply(20L))
 
 private fun String.estimatedRetainedBytes(): Long =
     24L.saturatingAdd(length.toLong().saturatingMultiply(2L))
