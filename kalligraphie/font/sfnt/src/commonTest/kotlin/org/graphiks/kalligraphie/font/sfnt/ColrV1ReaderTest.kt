@@ -3,6 +3,7 @@
 package org.graphiks.kalligraphie.font.sfnt
 
 import org.graphiks.kalligraphie.api.CancellationToken
+import org.graphiks.kalligraphie.api.CpalPaletteOverride
 import org.graphiks.kalligraphie.api.DesignBounds
 import org.graphiks.kalligraphie.api.FontOperationResult
 import org.graphiks.kalligraphie.api.GlyphColor
@@ -246,6 +247,56 @@ class ColrV1ReaderTest {
         assertEquals(DesignBounds(900, 250, 901, 950), paintOf(data, GlyphId(1)).clipBounds)
     }
 
+    @Test
+    fun appliesThePaletteOverridesToEveryPaletteColor() {
+        val red = GlyphColor(255, 0, 0, 255)
+        val blue = GlyphColor(0, 0, 255, 255)
+        val green = GlyphColor(0, 255, 0, 255)
+        val foreground = GlyphColor(9, 9, 9, 255)
+        val overrides = listOf(CpalPaletteOverride(0, green), CpalPaletteOverride(1, green))
+
+        assertEquals(listOf(red, blue), listOf(0, 1).map { entry -> solidColor(readSolid(entry, foreground)) })
+        assertEquals(listOf(green, green), listOf(0, 1).map { entry -> solidColor(readSolid(entry, foreground, overrides)) })
+
+        // The foreground entry is not a palette entry: no override reaches it.
+        assertEquals(foreground, solidColor(readSolid(0xFFFF, foreground)))
+        assertEquals(foreground, solidColor(readSolid(0xFFFF, foreground, overrides)))
+    }
+
+    @Test
+    fun leavesEveryColorUnchangedForAnOutOfRangeOverrideIndex() {
+        val foreground = GlyphColor(0, 0, 0, 255)
+        val outOfRange = listOf(CpalPaletteOverride(2, GlyphColor(0, 255, 0, 255)))
+
+        for (entry in listOf(0, 1)) {
+            assertEquals(solidColor(readSolid(entry, foreground)), solidColor(readSolid(entry, foreground, outOfRange)))
+        }
+    }
+
+    /** Reads the static solid table whose paint selects CPAL entry [entry], or the foreground for `0xFFFF`. */
+    private fun readSolid(
+        entry: Int,
+        foreground: GlyphColor,
+        paletteOverrides: List<CpalPaletteOverride> = emptyList(),
+    ): ColrV1Data =
+        success(
+            ColrV1Reader.read(
+                colrTable = colrV1SolidTable(deltaRow = 0, withStore = false, paletteIndex = entry),
+                cpalTable = cpalTable(),
+                glyphCount = 2,
+                profile = profile(),
+                paletteIndex = 0,
+                foregroundColor = foreground,
+                paletteOverrides = paletteOverrides,
+            ),
+        )
+
+    private fun solidColor(data: ColrV1Data): GlyphColor {
+        val paint = paintOf(data, GlyphId(1))
+        val clip = assertIs<GlyphPaintNode.GlyphClip>(paint.nodes[paint.rootNode])
+        return assertIs<GlyphPaintNode.Solid>(paint.nodes[clip.paint]).color
+    }
+
     /**
      * One-base-glyph COLR v1 table whose root is a `PaintVarSolid` at 44 and whose glyph-level
      * `ClipList` (format 1) sits at 56. The `ClipBox` (format 2 by default, `(100,250,900,950)`) is
@@ -356,9 +407,10 @@ class ColrV1ReaderTest {
      * One-base-glyph COLR v1 table whose `PaintGlyph` root at 44 wraps a `PaintVarSolid` at 50 with
      * `VarIndexBase` zero. With [withStore] the one-axis item variation store follows the paint at
      * 59; without it the store offset field is zero and the table is a static COLR v1 header and
-     * paint region of 59 bytes.
+     * paint region of 59 bytes. The solid paint selects CPAL entry [paletteIndex], or the
+     * foreground color for `0xFFFF`.
      */
-    private fun colrV1SolidTable(deltaRow: Int, withStore: Boolean = true): ByteArray {
+    private fun colrV1SolidTable(deltaRow: Int, withStore: Boolean = true, paletteIndex: Int = 0): ByteArray {
         val store = if (withStore) itemVariationStore(listOf(intArrayOf(deltaRow))) else ByteArray(0)
         val storeOffset = if (withStore) 59 else 0
         val total = if (withStore) storeOffset + store.size else 59
@@ -381,7 +433,7 @@ class ColrV1ReaderTest {
         writeUInt24(out, 45, 6)
         writeUInt16(out, 48, 0)
         out[50] = 3
-        writeUInt16(out, 51, 0)
+        writeUInt16(out, 51, paletteIndex)
         writeUInt16(out, 53, 16384)
         writeUInt32(out, 55, 0)
         store.copyInto(out, storeOffset)

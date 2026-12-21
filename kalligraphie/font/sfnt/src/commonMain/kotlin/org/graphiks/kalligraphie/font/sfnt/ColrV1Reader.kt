@@ -21,7 +21,7 @@ public object ColrV1Reader {
         return colrResult { readIndexes(colrTable, glyphCount, null) } is FontOperationResult.Success
     }
 
-    /** Captures bounded source bytes, global indexes, the selected CPAL palette and the instance location. */
+    /** Captures bounded source bytes, global indexes, the selected CPAL palette with [paletteOverrides] applied, and the instance location. */
     public fun read(
         colrTable: ByteArray,
         cpalTable: ByteArray,
@@ -33,6 +33,7 @@ public object ColrV1Reader {
         variationLimits: MetricVariationLimits = MetricVariationLimits(),
         storeLimits: VariationStoreLimits = VariationStoreLimits(),
         cancellationToken: CancellationToken = CancellationToken.none,
+        paletteOverrides: List<CpalPaletteOverride> = emptyList(),
     ): FontOperationResult<ColrV1Data> = colrResult {
         if (profile.schemaVersion !in 2..3) {
             colrUnsupported("COLR version 1 requires paint-graph schema version 2 or 3.")
@@ -47,7 +48,10 @@ public object ColrV1Reader {
             maxBaseGlyphRecords = limits.maxBaseGlyphRecords,
             maxLayerRecords = limits.maxLayerRecords,
         )).colrValue()
-        val palette = palettes.getOrNull(paletteIndex) ?: colrUnsupported("The selected CPAL palette is unavailable.")
+        val palette = resolveCpalPalette(
+            palettes.getOrNull(paletteIndex) ?: colrUnsupported("The selected CPAL palette is unavailable."),
+            paletteOverrides,
+        )
         val indexes = readIndexes(colrTable, glyphCount, limits)
         val variation = if (orderedAxes.isEmpty() || orderedAxes.all { it == 0.0 }) {
             null
