@@ -761,6 +761,7 @@ internal data class TrueTypeFontInstance(
             variant.cpalPaletteIndex ?: 0,
             variant.foregroundColor ?: GlyphColor(0, 0, 0),
             orderedAxes,
+            paletteOverrides = variant.cpalPaletteOverrides,
         )
     }
 

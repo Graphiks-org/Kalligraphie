@@ -159,6 +159,37 @@ class ColrV1GradientRepresentationTest {
         }
     }
 
+    @Test
+    fun gradientStopsTakeTheOverriddenPaletteEntries() {
+        val red = GlyphColor(255, 0, 0, 255)
+        val green = GlyphColor(0, 255, 0, 255)
+
+        // The gradient of glyph 8 reads palette entry 0 then entry 4; palette 1 declares (42, 41, 74) and (14, 154, 194).
+        withPaint(0xF0100, 8, paletteIndex = 1) { paint ->
+            assertEquals(listOf(GlyphColor(42, 41, 74, 255), GlyphColor(14, 154, 194, 255)), gradientStopColors(paint))
+        }
+        withPaint(0xF0100, 8, paletteIndex = 1, cpalPaletteOverrides = listOf(CpalPaletteOverride(0, red), CpalPaletteOverride(4, green))) { paint ->
+            assertEquals(listOf(red, green), gradientStopColors(paint))
+        }
+
+        // Entry 1 is not read by this gradient: overriding it changes nothing.
+        withPaint(0xF0100, 8, paletteIndex = 1, cpalPaletteOverrides = listOf(CpalPaletteOverride(1, green))) { paint ->
+            assertEquals(listOf(GlyphColor(42, 41, 74, 255), GlyphColor(14, 154, 194, 255)), gradientStopColors(paint))
+        }
+    }
+
+    @Test
+    fun reopenedAssetKeepsThePaletteOverrides() {
+        withPaint(0xF0100, 8, paletteIndex = 1, reopenAsset = true, cpalPaletteOverrides = listOf(CpalPaletteOverride(0, GlyphColor(255, 0, 0, 255)))) { paint ->
+            assertEquals(GlyphColor(255, 0, 0, 255), gradientStopColors(paint).first())
+        }
+    }
+
+    private fun gradientStopColors(paint: GlyphPaintIR): List<GlyphColor> {
+        val clip = assertIs<GlyphPaintNode.GlyphClip>(paint.nodes[paint.rootNode])
+        return assertIs<GlyphPaintNode.LinearGradient>(paint.nodes[clip.paint]).colorLine.colorStops.map { it.color }
+    }
+
     private fun assertLinearGeometry(gradient: GlyphPaintNode.LinearGradient) {
         assertEquals(GlyphPaintPoint(100.0, 250.0), gradient.p0)
         assertEquals(GlyphPaintPoint(900.0, 250.0), gradient.p1)
@@ -171,6 +202,7 @@ class ColrV1GradientRepresentationTest {
         paletteIndex: Int = 0,
         schemaVersion: Int = 2,
         reopenAsset: Boolean = false,
+        cpalPaletteOverrides: List<CpalPaletteOverride> = emptyList(),
         assertions: (GlyphPaintIR) -> Unit,
     ) {
         val catalog = success(Kalligraphie.embedded(decodeSkiaColrV1Fixture(), FontSourceProvenance("Skia COLR v1 test glyphs")))
@@ -188,7 +220,13 @@ class ColrV1GradientRepresentationTest {
         try {
             val glyph = success(instance.resolveGlyph(codePoint)).glyphId
             assertEquals(GlyphId(expectedGlyph), glyph)
-            var asset = success(instance.acquireRenderAsset(resolver, FontRenderVariantSnapshot(cpalPaletteIndex = paletteIndex), requirements))
+            var asset = success(
+                instance.acquireRenderAsset(
+                    resolver,
+                    FontRenderVariantSnapshot(cpalPaletteIndex = paletteIndex, cpalPaletteOverrides = cpalPaletteOverrides),
+                    requirements,
+                ),
+            )
             if (reopenAsset) {
                 val key = asset.key
                 asset.close()
