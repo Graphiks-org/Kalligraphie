@@ -8,8 +8,10 @@ import org.graphiks.kalligraphie.api.FontOperationResult
 import org.graphiks.kalligraphie.api.GlyphColor
 
 /** Shared bounded palette decoder; version-zero callers retain their original diagnostics. */
-internal object CpalPaletteReader {
-    fun read(
+@org.graphiks.kalligraphie.api.KalligraphieInternalApi
+public object CpalPaletteReader {
+    /** Reads every palette of a `CPAL` table, within [limits]; version 1 is read only when [allowVersionOne] is set. */
+    public fun read(
         table: ByteArray,
         limits: ColrCpalV0Limits,
         allowVersionOne: Boolean = true,
@@ -63,7 +65,8 @@ internal object CpalPaletteReader {
         return FontOperationResult.Success(palettes)
     }
 
-    fun validateStructure(table: ByteArray, allowVersionOne: Boolean = true): Int? {
+    /** Returns the palette entry count when the `CPAL` structure is readable, or `null`; version 1 is accepted only when [allowVersionOne] is set. */
+    public fun validateStructure(table: ByteArray, allowVersionOne: Boolean = true): Int? {
         if (table.size < CPAL_V0_HEADER_LENGTH) return null
         val version = readUInt16(table, 0)?.toInt() ?: return null
         if (version != 0 && !(allowVersionOne && version == 1)) return null
