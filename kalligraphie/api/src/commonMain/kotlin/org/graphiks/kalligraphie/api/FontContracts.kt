@@ -131,6 +131,19 @@ public interface FontFace {
      * the face carries no supported bitmap tables.
      */
     public fun bitmapStrikes(): List<BitmapStrike> = emptyList()
+
+    /**
+     * Returns the `CPAL` palette declared at [index], in entry order, as an immutable snapshot.
+     *
+     * A negative [index] fails with [FontError.InvalidFontData]. A face without a `CPAL` table
+     * and an [index] beyond the last declared palette fail with
+     * `FontError.UnsupportedRepresentationProfile`.
+     *
+     * The default body is a placeholder for faces that do not expose a CPAL palette; it always
+     * fails rather than reading any table.
+     */
+    public fun cpalPalette(index: Int): FontOperationResult<CpalPaletteSnapshot> =
+        unsupportedContractOperation("This font face does not expose a CPAL palette.")
 }
 
 /** Slant classification declared by a font face. */

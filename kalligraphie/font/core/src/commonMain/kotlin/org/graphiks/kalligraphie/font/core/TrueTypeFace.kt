@@ -3,6 +3,7 @@
 package org.graphiks.kalligraphie.font.core
 
 import org.graphiks.kalligraphie.api.CancellationToken
+import org.graphiks.kalligraphie.api.CpalPaletteSnapshot
 import org.graphiks.kalligraphie.api.FontAccessRequirementsSnapshot
 import org.graphiks.kalligraphie.api.FontAssetResolverHandle
 import org.graphiks.kalligraphie.api.FontAxisCoordinate
@@ -58,6 +59,7 @@ import org.graphiks.kalligraphie.font.sfnt.ColrCpalReader
 import org.graphiks.kalligraphie.font.sfnt.ColrCpalV0Data
 import org.graphiks.kalligraphie.font.sfnt.ColrCpalV0Limits
 import org.graphiks.kalligraphie.font.sfnt.ColrV0Layer
+import org.graphiks.kalligraphie.font.sfnt.CpalPaletteReader
 import org.graphiks.kalligraphie.font.sfnt.CbdtCblcData
 import org.graphiks.kalligraphie.font.sfnt.CbdtCblcReader
 import org.graphiks.kalligraphie.font.sfnt.EbdtFormatOneData
@@ -251,6 +253,23 @@ internal class TrueTypeFace(
             }
             result.sortedWith(compareBy({ it.bitDepth }, { it.pixelsPerEmY }, { it.pixelsPerEmX }))
         }
+
+    override fun cpalPalette(index: Int): FontOperationResult<CpalPaletteSnapshot> {
+        if (index < 0) {
+            return failure(FontError.InvalidFontData("CPAL palette index must be non-negative.", FontDiagnosticLocation.FaceId(faceId)))
+        }
+        val cpalRecord = parsedFont.tableRecords["CPAL"]
+            ?: return failure(FontError.UnsupportedRepresentationProfile("The font has no CPAL table.", FontDiagnosticLocation.FaceId(faceId)))
+        val palettes = resource.preparedFont.withInternalSourceBytes { sourceBytes ->
+            slice(sourceBytes, cpalRecord)?.let { cpal -> CpalPaletteReader.read(cpal, ColrCpalV0Limits.default) }
+        } ?: return failure(FontError.InvalidFontData("CPAL table exceeds embedded source bytes.", FontDiagnosticLocation.Table("CPAL")))
+        val palette = when (palettes) {
+            is FontOperationResult.Success -> palettes.value.getOrNull(index)
+            is FontOperationResult.Failure -> return palettes
+            is FontOperationResult.Cancelled -> return palettes
+        } ?: return failure(FontError.UnsupportedRepresentationProfile("The selected CPAL palette is unavailable in this font.", FontDiagnosticLocation.FaceId(faceId)))
+        return FontOperationResult.Success(CpalPaletteSnapshot(index, palette))
+    }
 
     override fun normalize(design: FontVariationCoordinates): FontOperationResult<List<FontAxisCoordinate>> {
         val fvar = when (val fvarResult = readFvarResult()) {
