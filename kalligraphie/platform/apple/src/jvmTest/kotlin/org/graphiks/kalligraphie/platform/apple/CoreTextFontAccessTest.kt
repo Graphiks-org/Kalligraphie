@@ -26,6 +26,18 @@ class CoreTextFontAccessTest {
             } finally { success(asset.close()) }
         } finally { success(resolver.close()) }
     }
+    @Test fun cpalPaletteIsForwardedToThePortableFace() {
+        val catalog = success(CoreTextFontCatalog.capture(portableFixture("/fonts/bungee-color/BungeeColor-Regular.ttf"), generousPolicy))
+        val face = success(catalog.resolveFace(catalog.faces.single().id, FontAccessRequirementsSnapshot.layoutOnly()))
+        val palette = success(face.cpalPalette(0))
+        assertEquals(0, palette.index)
+        assertEquals(listOf(GlyphColor(201, 9, 0, 255), GlyphColor(255, 149, 128, 255)), palette.colors)
+        val effective = success(face.effectiveCpalPalette(FontRenderVariantSnapshot(cpalPaletteIndex = 1,
+            cpalPaletteOverrides = listOf(CpalPaletteOverride(1, GlyphColor(0, 0, 255, 255))))))
+        assertEquals(listOf(GlyphColor(255, 255, 255), GlyphColor(0, 0, 255, 255)), effective.colors)
+        val negative = assertIs<FontError.FontDataFailure>(assertIs<FontOperationResult.Failure>(face.cpalPalette(-1)).error)
+        assertEquals("font.cpal.invalid-palette-index", negative.code)
+    }
     @Test fun cancellationTransfersNoSnapshotOrAssetAndSubsequentNativeAccessStillWorks() {
         assertIs<FontOperationResult.Cancelled>(CoreTextFontCatalog.capture(portableFixture("/fonts/liberation/LiberationSans-Regular.ttf"), generousPolicy, CancellationToken.cancelled))
         val catalog = liberationCatalog()

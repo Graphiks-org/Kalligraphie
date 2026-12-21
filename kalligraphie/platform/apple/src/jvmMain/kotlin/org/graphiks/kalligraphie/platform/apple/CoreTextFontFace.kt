@@ -25,6 +25,7 @@ internal class CoreTextFontFace(private val delegate: FontFace, private val gene
     override fun stat(): FontOperationResult<StatTable?> = delegate.stat()
     override fun kerningAdjustment(left: GlyphId, right: GlyphId): FontOperationResult<Int> = delegate.kerningAdjustment(left, right)
     override fun bitmapStrikes(): List<BitmapStrike> = delegate.bitmapStrikes()
+    override fun cpalPalette(index: Int): FontOperationResult<CpalPaletteSnapshot> = delegate.cpalPalette(index)
 }
 
 internal class CoreTextFontInstance(private val delegate: FontInstance, private val generation: FontCatalogGeneration,
