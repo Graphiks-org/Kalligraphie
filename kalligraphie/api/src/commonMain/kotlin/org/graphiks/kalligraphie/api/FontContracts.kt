@@ -140,10 +140,11 @@ public interface FontFace {
      * `CPAL` limits (256 palettes, 4 096 entries per palette, 65 536 color records, 256 KiB of
      * decoded palettes).
      *
-     * A negative [index] fails with [FontError.InvalidFontData]. A face without a `CPAL` table
-     * and an [index] beyond the last declared palette fail with
-     * `FontError.UnsupportedRepresentationProfile`. A malformed or oversized table fails with
-     * `FontError.FontDataFailure` or `FontError.ResourceLimitExceeded`.
+     * A negative [index] is the caller's mistake: it fails with `FontError.FontDataFailure`
+     * (`font.cpal.invalid-palette-index`). A face without a `CPAL` table and an [index] beyond
+     * the last declared palette fail with `FontError.UnsupportedRepresentationProfile`. A
+     * malformed or oversized table fails with `FontError.FontDataFailure` or
+     * `FontError.ResourceLimitExceeded`.
      *
      * The default body is a placeholder for faces that do not expose a CPAL palette; it always
      * fails rather than reading any table.

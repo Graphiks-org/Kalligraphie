@@ -35,8 +35,9 @@ class CpalPaletteAccessTest {
         assertIs<FontError.UnsupportedRepresentationProfile>(missing.error)
 
         val color = openFace(BUNGEE_FIXTURE)
-        val negative = assertIs<FontOperationResult.Failure>(color.cpalPalette(-1))
-        assertIs<FontError.InvalidFontData>(negative.error)
+        // A negative index is the caller's mistake, not the font's: it is not reported as invalid font data.
+        val negative = assertIs<FontError.FontDataFailure>(assertIs<FontOperationResult.Failure>(color.cpalPalette(-1)).error)
+        assertEquals("font.cpal.invalid-palette-index", negative.code)
     }
 
     @Test

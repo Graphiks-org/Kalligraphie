@@ -258,7 +258,14 @@ internal class TrueTypeFace(
 
     override fun cpalPalette(index: Int): FontOperationResult<CpalPaletteSnapshot> {
         if (index < 0) {
-            return failure(FontError.InvalidFontData("CPAL palette index must be non-negative.", FontDiagnosticLocation.FaceId(faceId)))
+            // The index is the caller's, not the font's: report a caller failure, not invalid font data.
+            return failure(
+                FontError.FontDataFailure(
+                    code = "font.cpal.invalid-palette-index",
+                    message = "CPAL palette index must be non-negative.",
+                    location = FontDiagnosticLocation.FaceId(faceId),
+                ),
+            )
         }
         val cpalRecord = parsedFont.tableRecords["CPAL"]
             ?: return failure(FontError.UnsupportedRepresentationProfile("The font has no CPAL table.", FontDiagnosticLocation.FaceId(faceId)))
