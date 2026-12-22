@@ -47,6 +47,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   today, so no consumer can be affected.
 
 ### Added
+- `GlyphPaintIR.designBounds()` returns the design bounds of a paint graph as a `GlyphPaintBounds`:
+  the declared clip box when the table has one, otherwise the envelope of what is painted, and `null`
+  when the graph is unbounded. It is computed in single precision, as the reference renderer does,
+  and returned unrounded.
 - `FontRenderVariantSnapshot` accepts CPAL palette overrides (`CpalPaletteOverride`):
   a later override of the same entry wins, and an override whose entry index is out of range
   is not applied — the `SkFontArguments` rule — and `resolveCpalPalette` applies it to any
