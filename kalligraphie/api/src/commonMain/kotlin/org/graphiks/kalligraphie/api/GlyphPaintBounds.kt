@@ -4,7 +4,9 @@ package org.graphiks.kalligraphie.api
  * Unrounded design bounds of what a paint graph paints, Y up.
  *
  * They are computed in single precision, as the reference renderer does, so that a consumer rounding them
- * to device pixels gets the same boxes as a renderer following the same rule.
+ * to device pixels gets the same boxes as a renderer following the same rule. They are not checked: after
+ * a single-precision overflow a coordinate may be infinite or not-a-number, so a consumer that rounds
+ * them checks that first.
  */
 public data class GlyphPaintBounds(
     public val minX: Double,
@@ -19,9 +21,10 @@ public data class GlyphPaintBounds(
  *
  * The envelope is the union, over the solid outlines, the paths and the clip boxes, of the four corners of
  * the outline or path bounds transformed by the accumulated matrix. A solid or a gradient paints the
- * intersection of the stacked clips: without any clip, or when that intersection is empty, the graph is
- * unbounded. A clip whose child, transforms aside, is a solid or a gradient is a painted region under the
- * current matrix: a brush transform does not move it. A composition unions both of its members.
+ * intersection of the stacked clips: without any clip, or when that intersection is empty, the whole
+ * graph is unbounded, even when another node paints a bounded region. A clip whose child, transforms
+ * aside, is a solid or a gradient is a painted region under the current matrix: a brush transform does
+ * not move it. A composition unions both of its members.
  *
  * Returns `null` when the graph is unbounded or when nothing is painted.
  */
@@ -86,7 +89,11 @@ private class PaintEnvelope(private val nodes: List<GlyphPaintNode>) {
             val n = nodes[child]
             if (n !is GlyphPaintNode.Transform) break
             local = local?.let {
-                multiply(it, n.matrix.xx.toFloat(), n.matrix.xy.toFloat(), n.matrix.dx.toFloat(), n.matrix.yx.toFloat(), n.matrix.yy.toFloat(), n.matrix.dy.toFloat())
+                multiply(
+                    it,
+                    n.matrix.xx.toFloat(), n.matrix.xy.toFloat(), n.matrix.dx.toFloat(),
+                    n.matrix.yx.toFloat(), n.matrix.yy.toFloat(), n.matrix.dy.toFloat(),
+                )
             } ?: floatArrayOf(
                 n.matrix.xx.toFloat(), n.matrix.xy.toFloat(), n.matrix.dx.toFloat(),
                 n.matrix.yx.toFloat(), n.matrix.yy.toFloat(), n.matrix.dy.toFloat(),
