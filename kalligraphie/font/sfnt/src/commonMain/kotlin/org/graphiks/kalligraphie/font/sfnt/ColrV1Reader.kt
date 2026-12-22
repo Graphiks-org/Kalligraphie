@@ -64,6 +64,7 @@ public object ColrV1Reader {
 
 /** Kind of the affine paint of a COLR paint format, for formats 12 to 31. */
 private fun transformKind(format: Int): GlyphPaintTransformKind = when (format) {
+    12, 13 -> GlyphPaintTransformKind.AFFINE
     14, 15 -> GlyphPaintTransformKind.TRANSLATE
     in 16..23 -> GlyphPaintTransformKind.SCALE
     in 24..27 -> GlyphPaintTransformKind.ROTATE
