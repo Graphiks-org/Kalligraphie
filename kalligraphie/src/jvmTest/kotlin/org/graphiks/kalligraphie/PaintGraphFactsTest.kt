@@ -60,41 +60,94 @@ class PaintGraphFactsTest {
         assertIs<GlyphPaintNode.SolidOutline>(ownOutline.nodes.single())
     }
 
+    @Test
+    fun aOneLayerBaseIsALayerStack() {
+        // EmojiTwo 'u1F310' (gid 373) has one layer in its version 0 base record. Its graph is a single
+        // solid outline, like the graph of a glyph without a color definition: only the origin tells a
+        // layer stack from the glyph's own outline.
+        val oneLayer = emojiTwoGraph(373)
+        assertEquals(GlyphPaintOrigin.LEGACY_LAYERS, oneLayer.origin)
+        assertEquals(1, oneLayer.nodes.size)
+        assertIs<GlyphPaintNode.SolidOutline>(oneLayer.nodes.single())
+    }
+
     private fun transformKinds(graph: GlyphPaintIR): List<GlyphPaintTransformKind> =
         graph.nodes.filterIsInstance<GlyphPaintNode.Transform>().map { it.kind }
 
     /** Paint graph of [glyphId] in the Skia COLR version 1 test glyphs, read with a profile that accepts everything. */
     private fun skiaFixtureGraph(glyphId: Int): GlyphPaintIR =
-        paintGraph(decodeSkiaColrV1Fixture(), "Skia COLR v1 test glyphs", glyphId)
+        paintGraph(decodeSkiaColrV1Fixture(), "Skia COLR v1 test glyphs", glyphId, version1Profile())
 
     /** Paint graph of [glyphId] in the variable COLR version 1 fixture, at its default location. */
-    private fun variableFontGraph(glyphId: Int): GlyphPaintIR {
-        val bytes = checkNotNull(
-            javaClass.getResourceAsStream("/fonts/kalligraphie-var-colr/KalligraphieVarCOLRv1.ttf"),
-        ).use { it.readBytes() }
-        return paintGraph(bytes, "Kalligraphie variable COLR v1 fixture", glyphId)
-    }
+    private fun variableFontGraph(glyphId: Int): GlyphPaintIR = paintGraph(
+        fixtureBytes("/fonts/kalligraphie-var-colr/KalligraphieVarCOLRv1.ttf"),
+        "Kalligraphie variable COLR v1 fixture",
+        glyphId,
+        version1Profile(),
+    )
 
-    private fun paintGraph(bytes: ByteArray, provenance: String, glyphId: Int): GlyphPaintIR {
+    /** Paint graph of [glyphId] in the EmojiTwo COLR version 0 fixture. */
+    private fun emojiTwoGraph(glyphId: Int): GlyphPaintIR = paintGraph(
+        fixtureBytes("/fonts/emoji-two-colr-v0/EmojiTwoCOLRv0.ttf"),
+        "EmojiTwo COLR v0 fixture",
+        glyphId,
+        version0Profile(),
+    )
+
+    private fun fixtureBytes(path: String): ByteArray =
+        checkNotNull(javaClass.getResourceAsStream(path)) { "Fixture $path is missing" }.use { it.readBytes() }
+
+    /** A profile that accepts every node a version 1 table can paint. */
+    private fun version1Profile(): PaintGraphProfile = PaintGraphProfile(
+        acceptedNodeKinds = GlyphPaintNodeKind.entries,
+        acceptedCompositionModes = GlyphPaintCompositionMode.entries,
+        acceptedGradientExtendModes = GlyphPaintExtendMode.entries,
+        limits = PaintGraphLimits(
+            maxNodes = 16_384, maxReferences = 1_024, maxDepth = 64,
+            maxGradients = 4_096, maxColorStops = 16_384, maxTransforms = 4_096,
+            maxComposites = 1_024, maxClips = 4_096,
+        ),
+        outlineProfile = OutlineProfile(
+            maxBytes = 1_000_000,
+            maxContours = 1_024,
+            maxPoints = 65_536,
+            maxCompositeDepth = 16,
+            maxCompositeComponents = 256,
+        ),
+        schemaVersion = 3,
+    )
+
+    /**
+     * A profile for a version 0 table: the facade serves it with the schema 1 paint graph, and the limits
+     * bound the table itself too (the EmojiTwo fixture has 2 632 base records and a 1 234-entry palette).
+     */
+    private fun version0Profile(): PaintGraphProfile = PaintGraphProfile(
+        acceptedNodeKinds = listOf(GlyphPaintNodeKind.SOLID_OUTLINE, GlyphPaintNodeKind.GROUP),
+        acceptedCompositionModes = listOf(GlyphPaintCompositionMode.SOURCE_OVER),
+        limits = PaintGraphLimits(
+            maxNodes = 8,
+            maxReferences = 6,
+            maxDepth = 2,
+            maxSourceBytes = 200_000,
+            maxPaths = 6,
+            maxPalettes = 2,
+            maxPaletteEntries = 2_000,
+            maxColorRecords = 2_000,
+            maxBaseGlyphRecords = 3_000,
+            maxLayerRecords = 30_000,
+        ),
+        outlineProfile = OutlineProfile(
+            maxBytes = 1_000_000,
+            maxContours = 256,
+            maxPoints = 16_384,
+            maxCompositeDepth = 16,
+            maxCompositeComponents = 256,
+        ),
+        schemaVersion = 1,
+    )
+
+    private fun paintGraph(bytes: ByteArray, provenance: String, glyphId: Int, profile: PaintGraphProfile): GlyphPaintIR {
         val catalog = success(Kalligraphie.embedded(bytes, FontSourceProvenance(provenance)))
-        val profile = PaintGraphProfile(
-            acceptedNodeKinds = GlyphPaintNodeKind.entries,
-            acceptedCompositionModes = GlyphPaintCompositionMode.entries,
-            acceptedGradientExtendModes = GlyphPaintExtendMode.entries,
-            limits = PaintGraphLimits(
-                maxNodes = 16_384, maxReferences = 1_024, maxDepth = 64,
-                maxGradients = 4_096, maxColorStops = 16_384, maxTransforms = 4_096,
-                maxComposites = 1_024, maxClips = 4_096,
-            ),
-            outlineProfile = OutlineProfile(
-                maxBytes = 1_000_000,
-                maxContours = 1_024,
-                maxPoints = 65_536,
-                maxCompositeDepth = 16,
-                maxCompositeComponents = 256,
-            ),
-            schemaVersion = 3,
-        )
         val requirements = FontAccessRequirementsSnapshot.renderable(listOf(profile))
         val face = success(catalog.resolveFace(catalog.faces.single().id, requirements))
         val instance = success(face.instantiate(FontInstanceDescriptor(LayoutUnit(1_000f))))
@@ -111,5 +164,8 @@ class PaintGraphFactsTest {
         }
     }
 
-    private fun <T> success(result: FontOperationResult<T>): T = assertIs<FontOperationResult.Success<T>>(result).value
+    private fun <T> success(result: FontOperationResult<T>): T {
+        check(result is FontOperationResult.Success<T>) { "Expected a success, got: $result" }
+        return result.value
+    }
 }
