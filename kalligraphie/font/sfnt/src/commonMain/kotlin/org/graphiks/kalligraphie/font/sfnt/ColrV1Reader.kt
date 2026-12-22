@@ -335,6 +335,7 @@ public class ColrV1Data internal constructor(
             rootNode = completed.getValue(indexes.paints[record]),
             nodes = nodes,
             clipBounds = clip,
+            origin = GlyphPaintOrigin.COLR_V1,
         )
         // Account for expanded paths through shared nodes, independently of memoized source decoding.
         val pending = ArrayDeque<Pair<Int, Int>>()
@@ -410,7 +411,12 @@ public class ColrV1Data internal constructor(
         }
         if (nodes.isEmpty()) return GlyphRepresentation.Empty
         if (nodes.size > 1) nodes += GlyphPaintNode.Group(nodes.indices.toList())
-        val paint = GlyphPaintIR(schemaVersion = profile.schemaVersion, rootNode = nodes.lastIndex, nodes = nodes)
+        val paint = GlyphPaintIR(
+            schemaVersion = profile.schemaVersion,
+            rootNode = nodes.lastIndex,
+            nodes = nodes,
+            origin = if (record >= 0) GlyphPaintOrigin.LEGACY_LAYERS else GlyphPaintOrigin.OUTLINE,
+        )
         if (!profile.accepts(paint)) colrUnsupported("The complete COLR fallback is not accepted by the consumer.", location)
         return GlyphRepresentation.Paint(paint)
     }
