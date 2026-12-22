@@ -20,6 +20,7 @@ import org.graphiks.kalligraphie.api.GlyphPaintExtendMode
 import org.graphiks.kalligraphie.api.GlyphPaintInterpolationSpace
 import org.graphiks.kalligraphie.api.GlyphPaintNode
 import org.graphiks.kalligraphie.api.GlyphPaintNodeKind
+import org.graphiks.kalligraphie.api.GlyphPaintOrigin
 import org.graphiks.kalligraphie.api.GlyphPaintPathCommand
 import org.graphiks.kalligraphie.api.GlyphPaintPoint
 import org.graphiks.kalligraphie.api.GlyphRepresentation
@@ -57,6 +58,7 @@ class SvgInOpenTypeGlyphRepresentationTest {
                 ),
             ).representation,
         ).paint
+        assertEquals(GlyphPaintOrigin.SVG, paint.origin)
 
         assertEquals(GlyphPaintNode.Solid(GlyphColor(0x12, 0x34, 0x56), 0.5), paint.nodes[0])
         val shapeClip = assertIs<GlyphPaintNode.PathClip>(paint.nodes[1])
@@ -4614,6 +4616,7 @@ class SvgInOpenTypeGlyphRepresentationTest {
                     assertEquals(paint, warmPaint)
                     assertEquals(paint, afterPressurePaint)
                     for (resolved in listOf(paint, warmPaint, afterPressurePaint)) {
+                        assertEquals(GlyphPaintOrigin.SVG, resolved.origin)
                         assertEquals(1, resolved.schemaVersion)
                         assertEquals(2, resolved.rootNode)
                         assertEquals(3, resolved.nodes.size)
@@ -4876,6 +4879,7 @@ class SvgInOpenTypeGlyphRepresentationTest {
                 val paint = assertIs<GlyphRepresentation.Paint>(success(asset.resolveGlyph(FontGlyphRequest(GlyphId(36))))).paint
 
                 assertEquals(1, paint.nodes.size)
+                assertEquals(GlyphPaintOrigin.OUTLINE, paint.origin)
                 val outline = assertIs<GlyphPaintNode.SolidOutline>(paint.nodes.single())
                 assertEquals(GlyphColor(0, 0, 0), outline.color)
                 assertEquals(36, outline.outline.glyphId)
@@ -4904,6 +4908,7 @@ class SvgInOpenTypeGlyphRepresentationTest {
             val asset = success(instance.acquireRenderAsset(resolver, FontRenderVariantKey.default, requirements))
             try {
                 val paint = assertIs<GlyphRepresentation.Paint>(success(asset.resolveGlyph(FontGlyphRequest(GlyphId(43))))).paint
+                assertEquals(GlyphPaintOrigin.LEGACY_LAYERS, paint.origin)
 
                 assertEquals(
                     listOf(292, 293),

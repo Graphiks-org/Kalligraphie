@@ -12,6 +12,7 @@ import org.graphiks.kalligraphie.api.GlyphPaintExtendMode
 import org.graphiks.kalligraphie.api.GlyphPaintIR
 import org.graphiks.kalligraphie.api.GlyphPaintNode
 import org.graphiks.kalligraphie.api.GlyphPaintNodeKind
+import org.graphiks.kalligraphie.api.GlyphPaintOrigin
 import org.graphiks.kalligraphie.api.GlyphPaintTransformKind
 import org.graphiks.kalligraphie.api.GlyphRepresentation
 import org.graphiks.kalligraphie.api.LayoutUnit
@@ -22,7 +23,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 
-/** What a paint graph tells about itself: the kind of its transforms. */
+/** What a paint graph tells about itself: the kind of its transforms, the origin of the graph. */
 class PaintGraphFactsTest {
 
     @Test
@@ -47,6 +48,16 @@ class PaintGraphFactsTest {
     fun variablePaintFormatsCarryTheKindOfTheirShape() {
         // KalligraphieVarCOLRv1 'moved' (gid 4) is painted by a variable translation, paint format 15.
         assertEquals(listOf(GlyphPaintTransformKind.TRANSLATE), transformKinds(variableFontGraph(4)))
+    }
+
+    @Test
+    fun paintGraphsTellWhereTheyComeFrom() {
+        assertEquals(GlyphPaintOrigin.COLR_V1, skiaFixtureGraph(8).origin)
+        assertEquals(GlyphPaintOrigin.LEGACY_LAYERS, skiaFixtureGraph(168).origin)
+        val ownOutline = skiaFixtureGraph(2)
+        assertEquals(GlyphPaintOrigin.OUTLINE, ownOutline.origin)
+        assertEquals(1, ownOutline.nodes.size)
+        assertIs<GlyphPaintNode.SolidOutline>(ownOutline.nodes.single())
     }
 
     private fun transformKinds(graph: GlyphPaintIR): List<GlyphPaintTransformKind> =

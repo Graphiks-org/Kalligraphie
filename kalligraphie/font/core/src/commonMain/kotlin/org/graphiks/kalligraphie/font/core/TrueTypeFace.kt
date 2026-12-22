@@ -41,6 +41,7 @@ import org.graphiks.kalligraphie.api.GlyphId
 import org.graphiks.kalligraphie.api.GlyphMetrics
 import org.graphiks.kalligraphie.api.GlyphPaintIR
 import org.graphiks.kalligraphie.api.GlyphPaintNode
+import org.graphiks.kalligraphie.api.GlyphPaintOrigin
 import org.graphiks.kalligraphie.api.GlyphRepresentationProfile
 import org.graphiks.kalligraphie.api.PaintGraphProfile
 import org.graphiks.kalligraphie.api.BitmapProfile
@@ -1085,6 +1086,7 @@ internal class SvgOpenTypeRenderAssetHandle(
                         foregroundColor = foregroundColor,
                         glyphId = glyphId,
                         normalizedAxes = key.fontInstanceKey.geometry.normalizedAxes,
+                        origin = GlyphPaintOrigin.LEGACY_LAYERS,
                         cancellationToken = cancellationToken,
                     )
                 }
@@ -1140,6 +1142,7 @@ internal class SvgOpenTypeRenderAssetHandle(
             schemaVersion = profile.schemaVersion,
             rootNode = 0,
             nodes = listOf(GlyphPaintNode.SolidOutline(outlineRepresentation.outline, GlyphColor(0, 0, 0))),
+            origin = GlyphPaintOrigin.OUTLINE,
         )
         return if (profile.accepts(paint)) {
             FontOperationResult.Success(GlyphRepresentation.Paint(paint))
@@ -1230,6 +1233,7 @@ internal class ColrV0RenderAssetHandle(
                     foregroundColor = foregroundColor,
                     glyphId = glyphId,
                     normalizedAxes = key.fontInstanceKey.geometry.normalizedAxes,
+                    origin = if (layers.isEmpty()) GlyphPaintOrigin.OUTLINE else GlyphPaintOrigin.LEGACY_LAYERS,
                     cancellationToken = cancellationToken,
                 )
             ) {
@@ -1263,6 +1267,7 @@ private fun materializeColrV0Paint(
     foregroundColor: GlyphColor,
     glyphId: GlyphId,
     normalizedAxes: List<FontAxisCoordinate>,
+    origin: GlyphPaintOrigin,
     cancellationToken: CancellationToken,
 ): FontOperationResult<GlyphRepresentation> {
     val nodes = ArrayList<GlyphPaintNode>(layers.size + 1)
@@ -1291,7 +1296,7 @@ private fun materializeColrV0Paint(
         nodes += GlyphPaintNode.Group((nodes.indices).toList())
         nodes.lastIndex
     }
-    val paint = GlyphPaintIR(schemaVersion = profile.schemaVersion, rootNode = root, nodes = nodes)
+    val paint = GlyphPaintIR(schemaVersion = profile.schemaVersion, rootNode = root, nodes = nodes, origin = origin)
     if (!profile.accepts(paint)) {
         return failure(
             FontError.ResourceLimitExceeded(
