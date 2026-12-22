@@ -1,5 +1,6 @@
 package org.graphiks.kalligraphie
 
+import org.graphiks.kalligraphie.api.CpalPaletteOverride
 import org.graphiks.kalligraphie.api.FontAccessRequirementsSnapshot
 import org.graphiks.kalligraphie.api.FontError
 import org.graphiks.kalligraphie.api.FontGlyphRequest
@@ -22,6 +23,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
 
 class ColrV0PaletteVariantTest {
     @Test
@@ -156,6 +158,175 @@ class ColrV0PaletteVariantTest {
                 )
             } finally {
                 asset.close()
+            }
+        } finally {
+            resolver.close()
+        }
+    }
+
+    @Test
+    fun colrV0LayersTakeTheOverriddenPaletteEntries() {
+        materializationCachePolicies().forEach { cachePolicy ->
+        val catalog = catalog(bungeeFixtureBytes(), cachePolicy)
+        val requirements = FontAccessRequirementsSnapshot.renderable(listOf(paintProfile()))
+        val face = success(catalog.resolveFace(catalog.faces.single().id, requirements))
+        val instance = success(face.instantiate(FontInstanceDescriptor(LayoutUnit(1_000f))))
+        val resolver = success(catalog.openAssetResolver())
+        val red = GlyphColor(255, 0, 0, 255)
+        val overrides = success(face.cpalPalette(0)).colors.indices.map { CpalPaletteOverride(it, red) }
+
+        try {
+            val glyph = success(instance.resolveGlyph('A'.code)).glyphId
+            val overridden = success(
+                instance.acquireRenderAsset(
+                    resolver,
+                    FontRenderVariantSnapshot(cpalPaletteIndex = 0, cpalPaletteOverrides = overrides),
+                    requirements,
+                ),
+            )
+            val overriddenKey = overridden.key
+            try {
+                val changed = solidOutlines(paint(overridden, glyph)).map { it.color }
+                assertTrue(changed.isNotEmpty())
+                assertTrue(changed.all { it == red })
+            } finally {
+                overridden.close()
+            }
+
+            // A later asset without overrides must show the original colors: no cache leak between variants.
+            val plain = success(
+                instance.acquireRenderAsset(resolver, FontRenderVariantSnapshot(cpalPaletteIndex = 0), requirements),
+            )
+            try {
+                val original = solidOutlines(paint(plain, glyph)).map { it.color }
+                assertTrue(original.isNotEmpty())
+                assertTrue(original.none { it == red })
+                assertNotEquals(plain.key, overriddenKey)
+            } finally {
+                plain.close()
+            }
+
+            val profile = paintProfile()
+            val none = FontRenderVariantSnapshot(cpalPaletteIndex = 0)
+            val one = FontRenderVariantSnapshot(cpalPaletteIndex = 0, cpalPaletteOverrides = listOf(CpalPaletteOverride(0, red)))
+            val two = FontRenderVariantSnapshot(
+                cpalPaletteIndex = 0,
+                cpalPaletteOverrides = listOf(CpalPaletteOverride(0, red), CpalPaletteOverride(1, red)),
+            )
+
+            // Every override is accounted for in the retained-byte estimate.
+            val noneBytes = success(instance.estimateRenderAssetBytes(none, profile))
+            val oneBytes = success(instance.estimateRenderAssetBytes(one, profile))
+            val twoBytes = success(instance.estimateRenderAssetBytes(two, profile))
+            assertTrue(oneBytes > noneBytes)
+            assertTrue(twoBytes > oneBytes)
+        } finally {
+            resolver.close()
+        }
+        }
+    }
+
+    @Test
+    fun twoOverrideSetsGiveTwoIndependentAssets() {
+        materializationCachePolicies().forEach { cachePolicy ->
+        val catalog = catalog(bungeeFixtureBytes(), cachePolicy)
+        val requirements = FontAccessRequirementsSnapshot.renderable(listOf(paintProfile()))
+        val face = success(catalog.resolveFace(catalog.faces.single().id, requirements))
+        val instance = success(face.instantiate(FontInstanceDescriptor(LayoutUnit(1_000f))))
+        val resolver = success(catalog.openAssetResolver())
+        val entries = success(face.cpalPalette(0)).colors.indices.toList()
+        val blue = GlyphColor(0, 0, 255, 255)
+        val red = GlyphColor(255, 0, 0, 255)
+
+        try {
+            val glyph = success(instance.resolveGlyph('A'.code)).glyphId
+            val allBlue = success(
+                instance.acquireRenderAsset(
+                    resolver,
+                    FontRenderVariantSnapshot(cpalPaletteIndex = 0, cpalPaletteOverrides = entries.map { CpalPaletteOverride(it, blue) }),
+                    requirements,
+                ),
+            )
+            val allRed = success(
+                instance.acquireRenderAsset(
+                    resolver,
+                    FontRenderVariantSnapshot(cpalPaletteIndex = 0, cpalPaletteOverrides = entries.map { CpalPaletteOverride(it, red) }),
+                    requirements,
+                ),
+            )
+            try {
+                assertEquals(listOf(blue, blue), solidOutlines(paint(allBlue, glyph)).map { it.color })
+                assertEquals(listOf(red, red), solidOutlines(paint(allRed, glyph)).map { it.color })
+                assertNotEquals(allBlue.key, allRed.key)
+            } finally {
+                allBlue.close()
+                allRed.close()
+            }
+        } finally {
+            resolver.close()
+        }
+        }
+    }
+
+    @Test
+    fun defaultPaletteWithOverridesBehavesAsPaletteZero() {
+        materializationCachePolicies().forEach { cachePolicy ->
+        val catalog = catalog(bungeeFixtureBytes(), cachePolicy)
+        val requirements = FontAccessRequirementsSnapshot.renderable(listOf(paintProfile()))
+        val face = success(catalog.resolveFace(catalog.faces.single().id, requirements))
+        val instance = success(face.instantiate(FontInstanceDescriptor(LayoutUnit(1_000f))))
+        val resolver = success(catalog.openAssetResolver())
+        val red = GlyphColor(255, 0, 0, 255)
+        val overrides = success(face.cpalPalette(0)).colors.indices.map { CpalPaletteOverride(it, red) }
+
+        try {
+            val glyph = success(instance.resolveGlyph('A'.code)).glyphId
+            val defaultPalette = success(
+                instance.acquireRenderAsset(resolver, FontRenderVariantSnapshot(cpalPaletteOverrides = overrides), requirements),
+            )
+            try {
+                assertEquals(listOf(red, red), solidOutlines(paint(defaultPalette, glyph)).map { it.color })
+            } finally {
+                defaultPalette.close()
+            }
+        } finally {
+            resolver.close()
+        }
+        }
+    }
+
+    @Test
+    fun detachedAssetKeepsThePaletteOverrides() {
+        val catalog = catalog(bungeeFixtureBytes())
+        val requirements = FontAccessRequirementsSnapshot.renderable(listOf(paintProfile()))
+        val face = success(catalog.resolveFace(catalog.faces.single().id, requirements))
+        val instance = success(face.instantiate(FontInstanceDescriptor(LayoutUnit(1_000f))))
+        val resolver = success(catalog.openAssetResolver())
+        val red = GlyphColor(255, 0, 0, 255)
+
+        try {
+            val glyph = success(instance.resolveGlyph('A'.code)).glyphId
+            val original = success(
+                instance.acquireRenderAsset(
+                    resolver,
+                    FontRenderVariantSnapshot(
+                        cpalPaletteIndex = 0,
+                        cpalPaletteOverrides = listOf(CpalPaletteOverride(0, red), CpalPaletteOverride(1, red)),
+                    ),
+                    requirements,
+                ),
+            )
+            val key = original.key
+            val detached = success(original.detach())
+            try {
+                success(original.close())
+                success(resolver.close())
+
+                // The detached asset outlives its resolver and still paints the overridden colours under the same key.
+                assertEquals(listOf(red, red), solidOutlines(paint(detached, glyph)).map { it.color })
+                assertEquals(key, detached.key)
+            } finally {
+                detached.close()
             }
         } finally {
             resolver.close()

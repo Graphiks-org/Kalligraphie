@@ -3,6 +3,8 @@
 package org.graphiks.kalligraphie.font.core
 
 import org.graphiks.kalligraphie.api.CancellationToken
+import org.graphiks.kalligraphie.api.CpalPaletteOverride
+import org.graphiks.kalligraphie.api.CpalPaletteSnapshot
 import org.graphiks.kalligraphie.api.FontAccessRequirementsSnapshot
 import org.graphiks.kalligraphie.api.FontAssetResolverHandle
 import org.graphiks.kalligraphie.api.FontAxisCoordinate
@@ -46,6 +48,7 @@ import org.graphiks.kalligraphie.api.GlyphRepresentation
 import org.graphiks.kalligraphie.api.GlyphRepresentationKey
 import org.graphiks.kalligraphie.api.GlyphRepresentationProfileKey
 import org.graphiks.kalligraphie.api.GlyphResolution
+import org.graphiks.kalligraphie.api.resolveCpalPalette
 import org.graphiks.kalligraphie.api.sortedDiagnostics
 import org.graphiks.kalligraphie.api.toDiagnostic
 import org.graphiks.kalligraphie.font.glyph.OutlineMaterializer
@@ -58,6 +61,7 @@ import org.graphiks.kalligraphie.font.sfnt.ColrCpalReader
 import org.graphiks.kalligraphie.font.sfnt.ColrCpalV0Data
 import org.graphiks.kalligraphie.font.sfnt.ColrCpalV0Limits
 import org.graphiks.kalligraphie.font.sfnt.ColrV0Layer
+import org.graphiks.kalligraphie.font.sfnt.CpalPaletteReader
 import org.graphiks.kalligraphie.font.sfnt.CbdtCblcData
 import org.graphiks.kalligraphie.font.sfnt.CbdtCblcReader
 import org.graphiks.kalligraphie.font.sfnt.EbdtFormatOneData
@@ -251,6 +255,30 @@ internal class TrueTypeFace(
             }
             result.sortedWith(compareBy({ it.bitDepth }, { it.pixelsPerEmY }, { it.pixelsPerEmX }))
         }
+
+    override fun cpalPalette(index: Int): FontOperationResult<CpalPaletteSnapshot> {
+        if (index < 0) {
+            // The index is the caller's, not the font's: report a caller failure, not invalid font data.
+            return failure(
+                FontError.FontDataFailure(
+                    code = "font.cpal.invalid-palette-index",
+                    message = "CPAL palette index must be non-negative.",
+                    location = FontDiagnosticLocation.FaceId(faceId),
+                ),
+            )
+        }
+        val cpalRecord = parsedFont.tableRecords["CPAL"]
+            ?: return failure(FontError.UnsupportedRepresentationProfile("The font has no CPAL table.", FontDiagnosticLocation.FaceId(faceId)))
+        val palettes = resource.preparedFont.withInternalSourceBytes { sourceBytes ->
+            slice(sourceBytes, cpalRecord)?.let { cpal -> CpalPaletteReader.read(cpal, ColrCpalV0Limits.default) }
+        } ?: return failure(FontError.InvalidFontData("CPAL table exceeds embedded source bytes.", FontDiagnosticLocation.Table("CPAL")))
+        val palette = when (palettes) {
+            is FontOperationResult.Success -> palettes.value.getOrNull(index)
+            is FontOperationResult.Failure -> return palettes
+            is FontOperationResult.Cancelled -> return palettes
+        } ?: return failure(FontError.UnsupportedRepresentationProfile("The selected CPAL palette is unavailable in this font.", FontDiagnosticLocation.FaceId(faceId)))
+        return FontOperationResult.Success(CpalPaletteSnapshot(index, palette))
+    }
 
     override fun normalize(design: FontVariationCoordinates): FontOperationResult<List<FontAxisCoordinate>> {
         val fvar = when (val fvarResult = readFvarResult()) {
@@ -532,6 +560,7 @@ internal data class TrueTypeFontInstance(
                                                         colorData = resolvedColorData,
                                                         paletteIndex = resolvedColorData?.let { paletteIndex },
                                                         foregroundColor = renderVariant.foregroundColor ?: GlyphColor(0, 0, 0),
+                                                        paletteOverrides = renderVariant.cpalPaletteOverrides,
                                                     ),
                                                 )
 
@@ -572,6 +601,7 @@ internal data class TrueTypeFontInstance(
                                             colorData = resolvedColorData,
                                             paletteIndex = paletteIndex,
                                             foregroundColor = renderVariant.foregroundColor ?: GlyphColor(0, 0, 0),
+                                            paletteOverrides = renderVariant.cpalPaletteOverrides,
                                         ),
                                     )
                                     }
@@ -738,6 +768,7 @@ internal data class TrueTypeFontInstance(
             variant.cpalPaletteIndex ?: 0,
             variant.foregroundColor ?: GlyphColor(0, 0, 0),
             orderedAxes,
+            paletteOverrides = variant.cpalPaletteOverrides,
         )
     }
 
@@ -977,6 +1008,7 @@ internal class SvgOpenTypeRenderAssetHandle(
     private val colorData: ColrCpalV0Data?,
     private val paletteIndex: Int?,
     private val foregroundColor: GlyphColor,
+    private val paletteOverrides: List<CpalPaletteOverride>,
 ) : FontRenderAssetHandle {
     private val lifecycle = FontHandleLifecycle(::releaseResourceLease)
 
@@ -997,6 +1029,7 @@ internal class SvgOpenTypeRenderAssetHandle(
                     colorData = colorData,
                     paletteIndex = paletteIndex,
                     foregroundColor = foregroundColor,
+                    paletteOverrides = paletteOverrides,
                 ),
             )
         } finally {
@@ -1048,7 +1081,7 @@ internal class SvgOpenTypeRenderAssetHandle(
                         preparedFont = preparedFont,
                         profile = profile,
                         layers = colorLayers,
-                        palette = requireNotNull(colorData).palette(requireNotNull(paletteIndex)),
+                        palette = resolveCpalPalette(requireNotNull(colorData).palette(requireNotNull(paletteIndex)), paletteOverrides),
                         foregroundColor = foregroundColor,
                         glyphId = glyphId,
                         normalizedAxes = key.fontInstanceKey.geometry.normalizedAxes,
@@ -1130,8 +1163,9 @@ internal class ColrV0RenderAssetHandle(
     private val colorData: ColrCpalV0Data,
     private val paletteIndex: Int,
     private val foregroundColor: GlyphColor,
+    private val paletteOverrides: List<CpalPaletteOverride>,
 ) : FontRenderAssetHandle {
-    private val palette: List<GlyphColor> = colorData.palette(paletteIndex)
+    private val palette: List<GlyphColor> = resolveCpalPalette(colorData.palette(paletteIndex), paletteOverrides)
     private val lifecycle = FontHandleLifecycle(::releaseResourceLease)
 
     override fun detach(): FontOperationResult<FontRenderAssetHandle> {
@@ -1149,6 +1183,7 @@ internal class ColrV0RenderAssetHandle(
                     colorData = colorData,
                     paletteIndex = paletteIndex,
                     foregroundColor = foregroundColor,
+                    paletteOverrides = paletteOverrides,
                 ),
             )
         } finally {

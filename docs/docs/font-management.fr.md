@@ -827,6 +827,21 @@ positions du `caret`
 (curseur d’insertion), le hit-testing (test de point) ni la géométrie de
 sélection.
 
+Les surcharges de palette voyagent dans la même variante :
+`FontRenderVariantSnapshot.cpalPaletteOverrides` remplace des entrées CPAL
+individuelles par des `CpalPaletteOverride(index, color)`. La dernière
+surcharge d’une même entrée l’emporte, et une surcharge dont l’index d’entrée
+est hors palette n’est pas appliquée — la règle des surcharges de palette de
+`SkFontArguments`. Les surcharges s’appliquent à la peinture COLR version 0, au
+repli COLR version 0 de la route SVG-in-OpenType et à la peinture COLR
+version 1 ; les routes de contours et de bitmaps ainsi que la route native
+CoreText refusent toute variante autre que la variante par défaut.
+`FontFace.cpalPalette(index)` rend une palette déclarée et
+`FontFace.effectiveCpalPalette(variant)` la palette avec laquelle une variante
+peint réellement, toutes deux sous forme de `CpalPaletteSnapshot` immuables,
+si bien qu’un consommateur ne lit jamais `CPAL` lui-même ; `resolveCpalPalette`
+applique la même règle à n’importe quelle palette.
+
 Tous les points, limites de racine, contours et transformations utilisent les
 coordonnées de conception de la fonte. Pour
 `GlyphAffineTransform(xx, yx, xy, yy, dx, dy)`, le consommateur applique

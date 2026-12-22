@@ -722,6 +722,19 @@ space. Palette or foreground changes
 affect paint literals and asset identity, not shaping, advances, caret
 positions, hit testing, or selection geometry.
 
+Palette overrides travel on the same variant:
+`FontRenderVariantSnapshot.cpalPaletteOverrides` replaces individual CPAL
+entries with `CpalPaletteOverride(index, color)`. A later override of the same
+entry wins, and an override whose entry index is out of range is not applied —
+the palette override rule of `SkFontArguments`. The overrides are applied to
+COLR version 0 paint, to the SVG-in-OpenType COLR version 0 fallback, and to
+COLR version 1 paint; the outline and bitmap routes and the native CoreText
+route refuse any variant other than the default. `FontFace.cpalPalette(index)`
+returns a declared palette and `FontFace.effectiveCpalPalette(variant)` the
+palette a variant paints with, both as immutable `CpalPaletteSnapshot` values,
+so a consumer never reads `CPAL` itself; `resolveCpalPalette` applies the same
+rule to any palette.
+
 All points, root bounds, outlines, and transforms use font design coordinates.
 For `GlyphAffineTransform(xx, yx, xy, yy, dx, dy)`, consumers apply
 `x' = xx*x + xy*y + dx` and `y' = yx*x + yy*y + dy`. `Composite.source` and

@@ -7,9 +7,25 @@ import org.graphiks.kalligraphie.api.FontError
 import org.graphiks.kalligraphie.api.FontOperationResult
 import org.graphiks.kalligraphie.api.GlyphColor
 
-/** Shared bounded palette decoder; version-zero callers retain their original diagnostics. */
-internal object CpalPaletteReader {
-    fun read(
+/**
+ * Bounded decoder of the palettes of a `CPAL` table, shared by the COLR version 0 and version 1
+ * readers. It reads a `CPAL` table alone: no `COLR` table is needed.
+ */
+@org.graphiks.kalligraphie.api.KalligraphieInternalApi
+public object CpalPaletteReader {
+    /**
+     * Reads every palette of [table], in CPAL palette order and entry order.
+     *
+     * @param table exact bytes of the OpenType `CPAL` table.
+     * @param limits bounds enforced before allocating the decoded palettes.
+     * @param allowVersionOne whether a version 1 table (with palette labels and entry types) is
+     * accepted. Version-zero callers pass `false` and keep their original diagnostics.
+     * @return the decoded palettes, or a typed failure with the `CPAL` table as its location:
+     * `FontError.FontDataFailure` (`font.cpal.truncated`, `font.cpal.unsupported-version`,
+     * `font.cpal.invalid-table`, or `font.cpal.invalid-palette-index`) for a table that cannot be
+     * read, and `FontError.ResourceLimitExceeded` when a limit of [limits] is exceeded.
+     */
+    public fun read(
         table: ByteArray,
         limits: ColrCpalV0Limits,
         allowVersionOne: Boolean = true,
@@ -63,7 +79,8 @@ internal object CpalPaletteReader {
         return FontOperationResult.Success(palettes)
     }
 
-    fun validateStructure(table: ByteArray, allowVersionOne: Boolean = true): Int? {
+    /** Returns the palette entry count when the `CPAL` structure is readable, or `null`; version 1 is accepted only when [allowVersionOne] is set. */
+    internal fun validateStructure(table: ByteArray, allowVersionOne: Boolean = true): Int? {
         if (table.size < CPAL_V0_HEADER_LENGTH) return null
         val version = readUInt16(table, 0)?.toInt() ?: return null
         if (version != 0 && !(allowVersionOne && version == 1)) return null
