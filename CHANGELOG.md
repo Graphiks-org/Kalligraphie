@@ -54,6 +54,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `GlyphPaintNode.Transform` carries `kind: GlyphPaintTransformKind` (translation, scale, skew,
   rotation, affine matrix), read from the COLR paint format; a transform built by hand defaults to
   the affine matrix. The JVM constructor signature changes: recompile consumers.
+- `GlyphPaintIR` carries `origin: GlyphPaintOrigin`: a version 1 paint graph, a version 0 layer
+  stack, the glyph's own outline painted as one layer, or an SVG-in-OpenType document. A graph built
+  by hand defaults to the version 1 origin. The JVM constructor signature changes: recompile consumers.
 - `FontRenderVariantSnapshot` accepts CPAL palette overrides (`CpalPaletteOverride`):
   a later override of the same entry wins, and an override whose entry index is out of range
   is not applied — the `SkFontArguments` rule — and `resolveCpalPalette` applies it to any
