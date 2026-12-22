@@ -258,6 +258,24 @@ public class GlyphPaintColorLine(
             "interpolationSpace=$interpolationSpace, alphaInterpolationMode=$alphaInterpolationMode)"
 }
 
+/** Kind of affine transform a [GlyphPaintNode.Transform] applies, as its paint format declares it. */
+public enum class GlyphPaintTransformKind {
+    /** A translation. */
+    TRANSLATE,
+
+    /** A scale, uniform or not, around the origin or around a center. */
+    SCALE,
+
+    /** A skew, around the origin or around a center. */
+    SKEW,
+
+    /** A rotation, around the origin or around a center. */
+    ROTATE,
+
+    /** A general affine matrix, or a transform with no declared kind. */
+    AFFINE,
+}
+
 /**
  * One immutable node in a portable glyph paint graph.
  *
@@ -395,13 +413,17 @@ public sealed interface GlyphPaintNode {
      *
      * [matrix] maps coordinates from the child paint's local design space into the coordinate
      * space of this node's parent. Consumers may use an inverse mapping when the matrix is
-     * invertible, but the representation does not require one.
+     * invertible, but the representation does not require one. [kind] tells which kind of
+     * transform the source declared; the variable and around-center variants carry the kind of
+     * their shape, and a transform built by hand defaults to the affine matrix.
      */
     public data class Transform(
         /** Child paint node index. */
         public val paint: Int,
         /** Affine transform applied to the child. */
         public val matrix: GlyphAffineTransform,
+        /** Kind of transform, as declared by the source. */
+        public val kind: GlyphPaintTransformKind = GlyphPaintTransformKind.AFFINE,
     ) : GlyphPaintNode {
         override val children: List<Int> = listOf(paint)
     }
