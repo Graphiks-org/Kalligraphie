@@ -47,6 +47,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   today, so no consumer can be affected.
 
 ### Added
+- `FontFace.tableTags()` returns the tags of the table directory of a face, as written in the font
+  (trailing space included), for SFNT fonts and WOFF/WOFF2 containers; empty for any other face.
+  The Apple CoreText face forwards it. Source-compatible: a default is provided.
 - `GlyphPaintIR.designBounds()` returns the design bounds of a paint graph as a `GlyphPaintBounds`:
   the declared clip box when the table has one, otherwise the envelope of what is painted, and `null`
   when the graph is unbounded. It is computed in single precision, as the reference renderer does,
