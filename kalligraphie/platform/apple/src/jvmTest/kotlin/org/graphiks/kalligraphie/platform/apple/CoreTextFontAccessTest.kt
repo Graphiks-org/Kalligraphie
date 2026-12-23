@@ -26,6 +26,13 @@ class CoreTextFontAccessTest {
             } finally { success(asset.close()) }
         } finally { success(resolver.close()) }
     }
+    @Test fun tableTagsAreForwardedToThePortableFace() {
+        val catalog = success(CoreTextFontCatalog.capture(portableFixture("/fonts/bungee-color/BungeeColor-Regular.ttf"), generousPolicy))
+        val face = success(catalog.resolveFace(catalog.faces.single().id, FontAccessRequirementsSnapshot.layoutOnly()))
+        val tags = face.tableTags()
+        assertTrue("COLR" in tags && "CPAL" in tags, "forwarded by the CoreText face: $tags")
+        assertTrue("head" in tags && "cmap" in tags, "forwarded by the CoreText face: $tags")
+    }
     @Test fun cpalPaletteIsForwardedToThePortableFace() {
         val catalog = success(CoreTextFontCatalog.capture(portableFixture("/fonts/bungee-color/BungeeColor-Regular.ttf"), generousPolicy))
         val face = success(catalog.resolveFace(catalog.faces.single().id, FontAccessRequirementsSnapshot.layoutOnly()))
