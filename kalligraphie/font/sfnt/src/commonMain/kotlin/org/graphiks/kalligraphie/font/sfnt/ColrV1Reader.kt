@@ -62,6 +62,16 @@ public object ColrV1Reader {
     }
 }
 
+/** Kind of the affine paint of a COLR paint format, for formats 12 to 31. */
+private fun transformKind(format: Int): GlyphPaintTransformKind = when (format) {
+    12, 13 -> GlyphPaintTransformKind.AFFINE
+    14, 15 -> GlyphPaintTransformKind.TRANSLATE
+    in 16..23 -> GlyphPaintTransformKind.SCALE
+    in 24..27 -> GlyphPaintTransformKind.ROTATE
+    in 28..31 -> GlyphPaintTransformKind.SKEW
+    else -> GlyphPaintTransformKind.AFFINE
+}
+
 /** Immutable source capture for lazy, cancellable static COLR v1 glyph materialization. */
 @KalligraphieInternalApi
 public class ColrV1Data internal constructor(
@@ -314,7 +324,7 @@ public class ColrV1Data internal constructor(
                     backdrop = completed.getValue(frame.children[0]),
                     mode = compositeMode(reader.u8(offset + 4)),
                 )
-                else -> GlyphPaintNode.Transform(completed.getValue(frame.children.single()), reader.transform(offset, frame.format, deltaAt))
+                else -> GlyphPaintNode.Transform(completed.getValue(frame.children.single()), reader.transform(offset, frame.format, deltaAt), transformKind(frame.format))
             }
             completed[offset] = nodes.size
             nodes += node
@@ -326,6 +336,7 @@ public class ColrV1Data internal constructor(
             rootNode = completed.getValue(indexes.paints[record]),
             nodes = nodes,
             clipBounds = clip,
+            origin = GlyphPaintOrigin.COLR_V1,
         )
         // Account for expanded paths through shared nodes, independently of memoized source decoding.
         val pending = ArrayDeque<Pair<Int, Int>>()
@@ -401,7 +412,12 @@ public class ColrV1Data internal constructor(
         }
         if (nodes.isEmpty()) return GlyphRepresentation.Empty
         if (nodes.size > 1) nodes += GlyphPaintNode.Group(nodes.indices.toList())
-        val paint = GlyphPaintIR(schemaVersion = profile.schemaVersion, rootNode = nodes.lastIndex, nodes = nodes)
+        val paint = GlyphPaintIR(
+            schemaVersion = profile.schemaVersion,
+            rootNode = nodes.lastIndex,
+            nodes = nodes,
+            origin = if (record >= 0) GlyphPaintOrigin.LEGACY_LAYERS else GlyphPaintOrigin.OUTLINE,
+        )
         if (!profile.accepts(paint)) colrUnsupported("The complete COLR fallback is not accepted by the consumer.", location)
         return GlyphRepresentation.Paint(paint)
     }

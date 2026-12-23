@@ -14,6 +14,7 @@ import org.graphiks.kalligraphie.api.GlyphId
 import org.graphiks.kalligraphie.api.GlyphPaintCompositionMode
 import org.graphiks.kalligraphie.api.GlyphPaintNode
 import org.graphiks.kalligraphie.api.GlyphPaintNodeKind
+import org.graphiks.kalligraphie.api.GlyphPaintOrigin
 import org.graphiks.kalligraphie.api.GlyphRepresentation
 import org.graphiks.kalligraphie.api.LayoutUnit
 import org.graphiks.kalligraphie.api.OutlineProfile
@@ -327,6 +328,33 @@ class ColrV0PaletteVariantTest {
                 assertEquals(key, detached.key)
             } finally {
                 detached.close()
+            }
+        } finally {
+            resolver.close()
+        }
+    }
+
+    @Test
+    fun originTellsALayerStackFromTheGlyphsOwnOutline() {
+        val catalog = catalog(bungeeFixtureBytes())
+        val requirements = FontAccessRequirementsSnapshot.renderable(listOf(paintProfile()))
+        val face = success(catalog.resolveFace(catalog.faces.single().id, requirements))
+        val instance = success(face.instantiate(FontInstanceDescriptor(LayoutUnit(1_000f))))
+        val resolver = success(catalog.openAssetResolver())
+        try {
+            val asset = success(instance.acquireRenderAsset(resolver, FontRenderVariantSnapshot(cpalPaletteIndex = 0), requirements))
+            try {
+                // Bungee Color 'A' (gid 43) has two layers in the version 0 table.
+                val layerStack = paint(asset, GlyphId(43))
+                assertEquals(GlyphPaintOrigin.LEGACY_LAYERS, layerStack.origin)
+                assertEquals(2, layerStack.nodes.count { it is GlyphPaintNode.SolidOutline })
+                // 'A.alt002' (gid 293) has no layer: the handle paints its own outline as one solid layer.
+                val ownOutline = paint(asset, GlyphId(293))
+                assertEquals(GlyphPaintOrigin.OUTLINE, ownOutline.origin)
+                assertEquals(1, ownOutline.nodes.size)
+                assertIs<GlyphPaintNode.SolidOutline>(ownOutline.nodes.single())
+            } finally {
+                asset.close()
             }
         } finally {
             resolver.close()

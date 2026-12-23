@@ -17,6 +17,7 @@ import org.graphiks.kalligraphie.api.GlyphPaintIR
 import org.graphiks.kalligraphie.api.GlyphPaintInterpolationSpace
 import org.graphiks.kalligraphie.api.GlyphPaintNode
 import org.graphiks.kalligraphie.api.GlyphPaintNodeKind
+import org.graphiks.kalligraphie.api.GlyphPaintOrigin
 import org.graphiks.kalligraphie.api.GlyphPaintPath
 import org.graphiks.kalligraphie.api.GlyphPaintPathCommand
 import org.graphiks.kalligraphie.api.GlyphPaintPoint
@@ -1645,7 +1646,7 @@ private class SvgGlyphPaintBuilder {
             completeNodes += GlyphPaintNode.Group(roots, GlyphPaintCompositionMode.SOURCE_OVER)
             completeNodes.lastIndex
         }
-        val paint = GlyphPaintIR(profile.schemaVersion, rootNode, completeNodes)
+        val paint = GlyphPaintIR(profile.schemaVersion, rootNode, completeNodes, origin = GlyphPaintOrigin.SVG)
         return if (profile.accepts(paint)) SvgGlyphPaint.Paint(paint) else null
     }
 
