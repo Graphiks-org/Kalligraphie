@@ -133,6 +133,13 @@ public interface FontFace {
     public fun bitmapStrikes(): List<BitmapStrike> = emptyList()
 
     /**
+     * Returns the tags of the table directory of this face, as written in the font: four bytes each,
+     * trailing space included (`"SVG "`, `"OS/2"`), read-only and in no particular order. Empty for a
+     * face that does not come from an SFNT font; WOFF and WOFF2 containers answer the decoded font.
+     */
+    public fun tableTags(): Set<String> = emptySet()
+
+    /**
      * Returns the `CPAL` palette declared at [index], in entry order, as an immutable snapshot.
      *
      * The palette is the declared one, before any render-variant override; [effectiveCpalPalette]

@@ -231,6 +231,8 @@ internal class TrueTypeFace(
     override fun kerningAdjustment(left: GlyphId, right: GlyphId): FontOperationResult<Int> =
         resource.preparedFont.kerningAdjustment(left, right)
 
+    override fun tableTags(): Set<String> = parsedFont.tableRecords.keys
+
     override fun bitmapStrikes(): List<org.graphiks.kalligraphie.api.BitmapStrike> =
         resource.preparedFont.withInternalSourceBytes { sourceBytes ->
             val result = LinkedHashSet<org.graphiks.kalligraphie.api.BitmapStrike>()
