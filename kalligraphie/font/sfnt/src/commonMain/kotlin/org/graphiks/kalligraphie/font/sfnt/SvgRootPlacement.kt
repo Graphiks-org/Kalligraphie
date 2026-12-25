@@ -4,7 +4,7 @@ import org.graphiks.kalligraphie.api.FontDiagnosticLocation
 import org.graphiks.kalligraphie.api.FontError
 import org.graphiks.kalligraphie.api.FontOperationResult
 
-/** An SVG `viewBox`: the rectangle of a document, in user units, that the em square shows. */
+/** An SVG `viewBox`: the rectangle of a document, in user units, that its viewport shows. */
 internal data class SvgViewBox(
     val minX: Double,
     val minY: Double,
@@ -12,11 +12,49 @@ internal data class SvgViewBox(
     val height: Double,
 )
 
-/** How a document is placed in the em square: `(x, y)` becomes `(x * scale + dx, y * scale + dy)`, in font units. */
+/** The viewport of a document, in user units, that the em square shows. */
+internal data class SvgViewport(
+    val width: Double,
+    val height: Double,
+)
+
+/**
+ * How a document is placed in the em square: a point `(x, y)` of the document, y down, becomes
+ * `(x * scaleX + dx, y * scaleY + dy)` in font units.
+ */
 internal data class SvgPlacement(
-    val scale: Double,
+    val scaleX: Double,
+    val scaleY: Double,
     val dx: Double,
     val dy: Double,
+)
+
+/**
+ * How a `viewBox` fits into its viewport: the alignment of each axis (`0.0`, `0.5` or `1.0`), `slice` instead of
+ * `meet`, or `none` (each axis its own scale, no offset).
+ */
+internal data class SvgAspectRatio(
+    val alignX: Double,
+    val alignY: Double,
+    val slice: Boolean = false,
+    val none: Boolean = false,
+) {
+    companion object {
+        /** The default of SVG: centred on both axes, the whole `viewBox` visible. */
+        val X_MID_Y_MID_MEET: SvgAspectRatio = SvgAspectRatio(0.5, 0.5)
+    }
+}
+
+private val SVG_ALIGNMENTS: Map<String, Pair<Double, Double>> = mapOf(
+    "xMinYMin" to (0.0 to 0.0),
+    "xMinYMid" to (0.0 to 0.5),
+    "xMinYMax" to (0.0 to 1.0),
+    "xMidYMin" to (0.5 to 0.0),
+    "xMidYMid" to (0.5 to 0.5),
+    "xMidYMax" to (0.5 to 1.0),
+    "xMaxYMin" to (1.0 to 0.0),
+    "xMaxYMid" to (1.0 to 0.5),
+    "xMaxYMax" to (1.0 to 1.0),
 )
 
 /**
@@ -24,35 +62,107 @@ internal data class SvgPlacement(
  * sides must be finite and positive: anything else is invalid data.
  */
 internal fun parseSvgViewBox(value: String): FontOperationResult<SvgViewBox> {
-    val coordinates = readSvgNumberList(value, 4) ?: return invalidSvgViewBox(INVALID_VIEW_BOX)
+    val coordinates = readSvgNumberList(value, 4) ?: return invalidSvg("font.svg.invalid-view-box", INVALID_VIEW_BOX)
     val viewBox = SvgViewBox(coordinates[0], coordinates[1], coordinates[2], coordinates[3])
-    if (viewBox.width <= 0.0 || viewBox.height <= 0.0) return invalidSvgViewBox(INVALID_VIEW_BOX)
+    if (viewBox.width <= 0.0 || viewBox.height <= 0.0) return invalidSvg("font.svg.invalid-view-box", INVALID_VIEW_BOX)
     return FontOperationResult.Success(viewBox)
 }
 
 private const val INVALID_VIEW_BOX: String = "SVG viewBox needs four finite numbers with positive width and height."
 
 /**
+ * Reads `preserveAspectRatio`: one of the nine alignments of SVG 1.1, followed by `meet` (the default) or
+ * `slice`, or `none`.
+ */
+internal fun parseSvgAspectRatio(value: String): FontOperationResult<SvgAspectRatio> {
+    val words = value.split(' ', '\t', '\r', '\n').filter { it.isNotEmpty() }
+    val alignment = SVG_ALIGNMENTS[words.firstOrNull()]
+    val aspect = when {
+        words == listOf("none") -> SvgAspectRatio(0.0, 0.0, none = true)
+        alignment != null && words.size <= 2 -> {
+            val slice = when (words.getOrNull(1) ?: "meet") {
+                "meet" -> false
+                "slice" -> true
+                else -> return invalidSvg("font.svg.invalid-preserve-aspect-ratio", INVALID_ASPECT_RATIO)
+            }
+            SvgAspectRatio(alignment.first, alignment.second, slice = slice)
+        }
+        else -> return invalidSvg("font.svg.invalid-preserve-aspect-ratio", INVALID_ASPECT_RATIO)
+    }
+    return FontOperationResult.Success(aspect)
+}
+
+private const val INVALID_ASPECT_RATIO: String = "SVG preserveAspectRatio is invalid."
+
+/**
+ * Reads a length of the root `svg`: a number in user units, or in `px`; finite and positive. The relative and
+ * absolute units of CSS have no meaning in a font.
+ */
+internal fun parseSvgRootLength(value: String, name: String): FontOperationResult<Double> {
+    val text = value.trim(' ', '\t', '\r', '\n')
+    val numberText = if (text.endsWith("px")) text.dropLast(2) else text
+    val length = readSvgNumberList(numberText, 1)?.get(0)
+    if (length == null || length <= 0.0) {
+        return invalidSvg("font.svg.invalid-viewport", "SVG root $name must be a positive length in user units or px.")
+    }
+    return FontOperationResult.Success(length)
+}
+
+/**
  * Places a document in the em square of a face with [unitsPerEm] units per em, as the OpenType specification
- * defines it: the initial viewport is the em square, and the [viewBox] fits into it with a uniform scale, centred
- * on both axes (`xMidYMid meet`).
+ * defines it. The [viewBox] fits into the [viewport] (the em square in user units by default) as [aspect] says;
+ * the viewport then fills the em square.
  */
 internal fun svgRootPlacement(
     viewBox: SvgViewBox,
     unitsPerEm: Int,
+    aspect: SvgAspectRatio = SvgAspectRatio.X_MID_Y_MID_MEET,
+    viewport: SvgViewport = SvgViewport(unitsPerEm.toDouble(), unitsPerEm.toDouble()),
 ): FontOperationResult<SvgPlacement> {
-    val side = unitsPerEm.toDouble()
-    val scale = minOf(side / viewBox.width, side / viewBox.height)
+    val fitX = viewport.width / viewBox.width
+    val fitY = viewport.height / viewBox.height
+    val (scaleX, scaleY) = when {
+        aspect.none -> fitX to fitY
+        aspect.slice -> maxOf(fitX, fitY) to maxOf(fitX, fitY)
+        else -> minOf(fitX, fitY) to minOf(fitX, fitY)
+    }
+    val alignX = if (aspect.none) 0.0 else aspect.alignX
+    val alignY = if (aspect.none) 0.0 else aspect.alignY
+    return placementOf(viewBox.minX, viewBox.minY, viewBox.width, viewBox.height, scaleX, scaleY, alignX, alignY, viewport, unitsPerEm)
+}
+
+/** Places a document without a `viewBox` in the em square: its [viewport] fills it, axis by axis. */
+internal fun svgRootScale(
+    viewport: SvgViewport,
+    unitsPerEm: Int,
+): FontOperationResult<SvgPlacement> =
+    placementOf(0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, viewport, unitsPerEm)
+
+private fun placementOf(
+    minX: Double,
+    minY: Double,
+    width: Double,
+    height: Double,
+    scaleX: Double,
+    scaleY: Double,
+    alignX: Double,
+    alignY: Double,
+    viewport: SvgViewport,
+    unitsPerEm: Int,
+): FontOperationResult<SvgPlacement> {
+    val toEmX = unitsPerEm.toDouble() / viewport.width
+    val toEmY = unitsPerEm.toDouble() / viewport.height
     val placement = SvgPlacement(
-        scale = scale,
-        dx = side / 2.0 - (viewBox.minX + viewBox.width / 2.0) * scale,
-        dy = side / 2.0 - (viewBox.minY + viewBox.height / 2.0) * scale,
+        scaleX = scaleX * toEmX,
+        scaleY = scaleY * toEmY,
+        dx = (alignX * viewport.width - (minX + alignX * width) * scaleX) * toEmX,
+        dy = (alignY * viewport.height - (minY + alignY * height) * scaleY) * toEmY,
     )
-    if (!placement.scale.isFinite() || !placement.dx.isFinite() || !placement.dy.isFinite()) {
-        return invalidSvgViewBox("SVG viewBox placement exceeds the portable coordinate domain.")
+    if (!placement.scaleX.isFinite() || !placement.scaleY.isFinite() || !placement.dx.isFinite() || !placement.dy.isFinite()) {
+        return invalidSvg("font.svg.invalid-viewport", "SVG document placement exceeds the portable coordinate domain.")
     }
     return FontOperationResult.Success(placement)
 }
 
-private fun invalidSvgViewBox(message: String): FontOperationResult.Failure =
-    FontOperationResult.Failure(FontError.FontDataFailure("font.svg.invalid-view-box", message, FontDiagnosticLocation.Table("SVG ")))
+private fun invalidSvg(code: String, message: String): FontOperationResult.Failure =
+    FontOperationResult.Failure(FontError.FontDataFailure(code, message, FontDiagnosticLocation.Table("SVG ")))

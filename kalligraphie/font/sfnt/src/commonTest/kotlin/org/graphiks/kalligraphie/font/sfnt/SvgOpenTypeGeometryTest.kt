@@ -3,6 +3,7 @@
 package org.graphiks.kalligraphie.font.sfnt
 
 import org.graphiks.kalligraphie.api.FontError
+import org.graphiks.kalligraphie.api.GlyphAffineTransform
 import org.graphiks.kalligraphie.api.GlyphId
 import org.graphiks.kalligraphie.api.GlyphPaintIR
 import org.graphiks.kalligraphie.api.GlyphPaintNode
@@ -160,5 +161,88 @@ class SvgOpenTypeGeometryTest {
                 ),
             ),
         )
+    }
+
+    private fun matrixOf(document: String): GlyphAffineTransform {
+        val paint = placed(document)
+        return assertIs<GlyphPaintNode.Transform>(paint.nodes[paint.rootNode]).matrix
+    }
+
+    @Test
+    fun preserveAspectRatioMapsTheViewBoxIntoTheEmSquare() {
+        fun document(aspect: String) =
+            """<svg id="glyph1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 1000" preserveAspectRatio="$aspect"><rect width="500" height="1000" fill="#00008b"/></svg>"""
+        // viewBox 500 × 1000 into the em square 2048 × 2048: sx = 4.096, sy = 2.048.
+        val cases = listOf(
+            Triple("xMidYMid meet", 2.048 to 2.048, 512.0 to 0.0),
+            Triple("xMidYMid", 2.048 to 2.048, 512.0 to 0.0), // meet is the default
+            Triple("xMinYMin meet", 2.048 to 2.048, 0.0 to 0.0),
+            Triple("xMaxYMax meet", 2.048 to 2.048, 1024.0 to 0.0),
+            Triple("none", 4.096 to 2.048, 0.0 to 0.0),
+            Triple("xMinYMin slice", 4.096 to 4.096, 0.0 to 0.0),
+            Triple("xMaxYMax slice", 4.096 to 4.096, 0.0 to -2048.0),
+        )
+        for ((aspect, scales, offsets) in cases) {
+            val matrix = matrixOf(document(aspect))
+            assertEquals(scales.first, matrix.xx, 1e-9, aspect)
+            assertEquals(scales.second, matrix.yy, 1e-9, aspect)
+            assertEquals(offsets.first, matrix.dx, 1e-9, aspect)
+            assertEquals(offsets.second, matrix.dy, 1e-9, aspect)
+        }
+    }
+
+    @Test
+    fun rootWidthAndHeightDeclareTheViewport() {
+        // A viewport of 1000 user units, scaled to the em square: the placement of the viewBox, times 2.048.
+        val mille = matrixOf(
+            """<svg id="glyph1" xmlns="http://www.w3.org/2000/svg" viewBox="0 1000 1000 1000" width="1000" height="1000"><rect width="1" height="1" fill="#00008b"/></svg>""",
+        )
+        assertEquals(2.048, mille.xx, 1e-9)
+        assertEquals(-2048.0, mille.dy, 1e-9)
+        // Without a viewBox, width and height scale the document to the em square.
+        val sansViewBox = matrixOf(
+            """<svg id="glyph1" xmlns="http://www.w3.org/2000/svg" width="1024" height="2048"><rect width="1" height="1" fill="#00008b"/></svg>""",
+        )
+        assertEquals(2.0, sansViewBox.xx, 0.0)
+        assertEquals(1.0, sansViewBox.yy, 0.0)
+        assertEquals(0.0, sansViewBox.dx, 0.0)
+        assertEquals(0.0, sansViewBox.dy, 0.0)
+        // A viewBox equal to the em square, with width and height equal to the units per em: still no node.
+        val identite = placed(
+            """<svg id="glyph1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2048 2048" width="2048px" height="2048px"><rect width="1" height="1" fill="#00008b"/></svg>""",
+        )
+        assertEquals(1, identite.nodes.size)
+    }
+
+    @Test
+    fun rejectsUnusableAspectRatiosAndRootLengths() {
+        val cases = listOf(
+            """preserveAspectRatio="defer xMidYMid meet"""" to "font.svg.invalid-preserve-aspect-ratio",
+            """preserveAspectRatio="center"""" to "font.svg.invalid-preserve-aspect-ratio",
+            """preserveAspectRatio="xMidYMid stretch"""" to "font.svg.invalid-preserve-aspect-ratio",
+            """width="50%"""" to "font.svg.invalid-viewport",
+            """width="50%" height="50%"""" to "font.svg.invalid-viewport",
+            """height="0"""" to "font.svg.invalid-viewport",
+            """width="1000"""" to "font.svg.invalid-viewport", // one without the other
+            """width="1e"""" to "font.svg.invalid-viewport",
+        )
+        for ((attributes, code) in cases) {
+            val document =
+                """<svg id="glyph1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" $attributes><rect width="1" height="1" fill="#00008b"/></svg>"""
+
+            assertEquals(
+                code,
+                assertIs<FontError.FontDataFailure>(
+                    svgFailure(
+                        SvgOpenTypeReader.read(
+                            svgTestTable(document), 2,
+                            svgTestProfile(schemaVersion = 2, nodeKinds = listOf(GlyphPaintNodeKind.PATH, GlyphPaintNodeKind.TRANSFORM), maxTransforms = 1),
+                            2048,
+                        ),
+                    ),
+                ).code,
+                attributes,
+            )
+        }
     }
 }

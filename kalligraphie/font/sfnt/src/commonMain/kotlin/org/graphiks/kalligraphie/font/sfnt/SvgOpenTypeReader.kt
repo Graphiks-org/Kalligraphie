@@ -395,7 +395,7 @@ private class SvgDocumentParser(
                         return unsupported("Only one non-empty root svg element with declared attributes is supported.")
                     }
                     if (attributes.keys.any { key -> key !in SVG_ATTRIBUTES }) {
-                        return unsupported("SVG root attributes other than xmlns, xmlns:xlink, version, id and viewBox are not supported.")
+                        return unsupported("SVG root attributes other than xmlns, xmlns:xlink, version, id, viewBox, width, height and preserveAspectRatio are not supported.")
                     }
                     if (attributes["xmlns"] != SVG_NAMESPACE) return unsupported("SVG root must declare the SVG namespace.")
                     attributes["xmlns:xlink"]?.let { declared ->
@@ -403,9 +403,7 @@ private class SvgDocumentParser(
                             return unsupported("SVG root must declare the XLink namespace, http://www.w3.org/1999/xlink.")
                         }
                     }
-                    attributes["viewBox"]?.let { value ->
-                        place(value)?.let { failure -> return failure }
-                    }
+                    place(attributes)?.let { failure -> return failure }
                     val id = attributes["id"]
                     val targetGlyphId = id?.let(::parseGlyphTargetId)
                     if (id != null && targetGlyphId == null) {
@@ -1020,23 +1018,50 @@ private class SvgDocumentParser(
         return FontOperationResult.Success(ParsedSvgDocument(glyphPaints))
     }
 
-    /** Reads the root `viewBox` and keeps its placement; `null`, or the failure it failed with. */
-    private fun place(value: String): FontOperationResult.Failure? {
-        val viewBox = when (val result = parseSvgViewBox(value)) {
-            is FontOperationResult.Success -> result.value
-            is FontOperationResult.Failure -> return result
-            is FontOperationResult.Cancelled -> return null
+    /**
+     * Reads the root `viewBox`, `width`, `height` and `preserveAspectRatio` of [attributes] and keeps the placement
+     * they give; `null`, or the failure they failed with.
+     */
+    private fun place(attributes: Map<String, String>): FontOperationResult.Failure? {
+        var aspect = SvgAspectRatio.X_MID_Y_MID_MEET
+        attributes["preserveAspectRatio"]?.let { value ->
+            parseSvgAspectRatio(value).get { aspect = it }?.let { failure -> return failure }
         }
-        return when (val result = svgRootPlacement(viewBox, unitsPerEm)) {
-            is FontOperationResult.Success -> {
-                val placed = result.value
-                placement = AffineTransform.matrix(placed.scale, 0.0, 0.0, placed.scale, placed.dx, placed.dy)
-                    .takeUnless { it.isIdentity }
-                null
+        var viewport = SvgViewport(unitsPerEm.toDouble(), unitsPerEm.toDouble())
+        if ("width" in attributes || "height" in attributes) {
+            if ("width" !in attributes || "height" !in attributes) {
+                return invalid("font.svg.invalid-viewport", "SVG root width and height must come together.")
             }
-            is FontOperationResult.Failure -> return result
-            is FontOperationResult.Cancelled -> null
+            var width = viewport.width
+            var height = viewport.height
+            parseSvgRootLength(attributes.getValue("width"), "width").get { width = it }?.let { failure -> return failure }
+            parseSvgRootLength(attributes.getValue("height"), "height").get { height = it }?.let { failure -> return failure }
+            viewport = SvgViewport(width, height)
         }
+        val viewBox: SvgViewBox? = if ("viewBox" in attributes) {
+            when (val result = parseSvgViewBox(attributes.getValue("viewBox"))) {
+                is FontOperationResult.Success -> result.value
+                is FontOperationResult.Failure -> return result
+                is FontOperationResult.Cancelled -> null
+            }
+        } else {
+            null
+        }
+        val placementResult = if (viewBox == null) svgRootScale(viewport, unitsPerEm) else svgRootPlacement(viewBox, unitsPerEm, aspect, viewport)
+        return placementResult.get { placed ->
+            placement = AffineTransform.matrix(placed.scaleX, 0.0, 0.0, placed.scaleY, placed.dx, placed.dy)
+                .takeUnless { it.isIdentity }
+        }
+    }
+
+    /** The value of [this] result given to [consume]; `null`, or the failure. A cancellation reads as no value. */
+    private inline fun <T> FontOperationResult<T>.get(consume: (T) -> Unit): FontOperationResult.Failure? = when (this) {
+        is FontOperationResult.Success -> {
+            consume(value)
+            null
+        }
+        is FontOperationResult.Failure -> this
+        is FontOperationResult.Cancelled -> null
     }
 
     private fun registerGlyphTarget(glyphId: Int): Boolean {
@@ -2726,7 +2751,7 @@ private const val DOCUMENT_LIST_HEADER_LENGTH: Int = 2
 private const val DOCUMENT_RECORD_LENGTH: Int = 12
 private const val SVG_NAMESPACE: String = "http://www.w3.org/2000/svg"
 private const val XLINK_NAMESPACE: String = "http://www.w3.org/1999/xlink"
-private val SVG_ATTRIBUTES: Set<String> = setOf("xmlns", "xmlns:xlink", "version", "id", "viewBox")
+private val SVG_ATTRIBUTES: Set<String> = setOf("xmlns", "xmlns:xlink", "version", "id", "viewBox", "width", "height", "preserveAspectRatio")
 private val GROUP_ATTRIBUTES: Set<String> = setOf("transform", "id")
 private val PATH_ATTRIBUTES: Set<String> = setOf("d", "fill", "fill-opacity", "clip-path")
 private val RECT_ATTRIBUTES: Set<String> = setOf("x", "y", "width", "height", "fill", "fill-opacity", "clip-path")
