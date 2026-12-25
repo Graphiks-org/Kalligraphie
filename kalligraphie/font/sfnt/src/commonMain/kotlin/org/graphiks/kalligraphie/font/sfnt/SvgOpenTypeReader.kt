@@ -1042,6 +1042,7 @@ private class SvgDocumentParser(
                         ?: return invalid("font.svg.invalid-rect", "SVG rectangle width is required and must be finite.")
                     val height = attributes["height"]?.let(::parseSvgNumber)
                         ?: return invalid("font.svg.invalid-rect", "SVG rectangle height is required and must be finite.")
+                    if (width < 0.0 || height < 0.0) return invalid("font.svg.invalid-rect", "SVG rectangle dimensions must be non-negative.")
                     val effective = when (val result = shapeTransform(attributes, stack.last())) {
                         is FontOperationResult.Success -> result.value
                         is FontOperationResult.Failure -> return result

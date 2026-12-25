@@ -253,6 +253,20 @@ class SvgOpenTypeGeometryTest {
     }
 
     @Test
+    fun rejectsNegativePaintedRectangleDimensions() {
+        for (attributes in listOf("width=\"-5\" height=\"10\"", "width=\"10\" height=\"-5\"")) {
+            val document = """<svg id="glyph1" xmlns="http://www.w3.org/2000/svg"><rect $attributes fill="#00008b"/></svg>"""
+
+            assertEquals(
+                "font.svg.invalid-rect",
+                assertIs<FontError.FontDataFailure>(svgFailure(SvgOpenTypeReader.read(svgTestTable(document), 2, svgTestProfile(), 1000))).code,
+                attributes,
+            )
+        }
+    }
+
+
+    @Test
     fun normalizesAPolygonAndAPolylineToTheSameClosedContour() {
         val expected = listOf(
             GlyphPaintPathCommand.MoveTo(120.0, 500.0), GlyphPaintPathCommand.LineTo(280.0, 500.0),
