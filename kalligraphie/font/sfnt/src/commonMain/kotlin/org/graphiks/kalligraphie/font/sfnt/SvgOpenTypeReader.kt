@@ -362,10 +362,24 @@ private class SvgDocumentParser(
     private val glyphs = linkedMapOf<Int, SvgGlyphPaintBuilder>()
     /** How the root `viewBox` places the document in the em square; `null` when it changes nothing. */
     private var placement: AffineTransform? = null
-    private val unassignedPaint = SvgGlyphPaintBuilder()
+    /**
+     * Where an element that no glyph target encloses writes: a builder thrown away with the element. A definition
+     * is validated like a painted shape, and nothing of it accumulates or counts in a paint graph.
+     */
+    private val unassignedPaint: SvgGlyphPaintBuilder get() = SvgGlyphPaintBuilder()
     private val gradients = linkedMapOf<String, SvgGradient>()
     private val clipPaths = linkedMapOf<String, SvgClipPath>()
     private val elementIds = mutableSetOf<String>()
+
+    /** Registers the identifier of an element that is no glyph target; `null`, or the failure it fails with. */
+    private fun registerElementId(attributes: Map<String, String>): FontOperationResult.Failure? {
+        val id = attributes["id"] ?: return null
+        if (!id.isSvgDefinitionId()) return invalid("font.svg.invalid-id", "SVG element id is invalid.")
+        if (!elementIds.add(id)) {
+            return invalid("font.svg.duplicate-id", "SVG element ids must be globally unique within a document.")
+        }
+        return null
+    }
     private var parsedGradientCount: Int = 0
     private var parsedColorStopCount: Int = 0
     private var pendingGradient: SvgGradientBuilder? = null
@@ -455,17 +469,18 @@ private class SvgDocumentParser(
 
                 "g" -> {
                     if (
-                        stack.lastOrNull()?.name !in PAINT_CONTAINER_ELEMENTS ||
+                        !acceptsReusableChild(stack.lastOrNull()?.name, attributes) ||
                         selfClosing ||
                         attributes.keys.any { key -> key !in GROUP_ATTRIBUTES }
                     ) {
-                        return unsupported("SVG group attributes other than transform and glyph target id are not supported.")
+                        return unsupported(misplacedElement(stack.lastOrNull()?.name, "SVG group attributes other than transform and glyph target id are not supported."))
                     }
                     if (stack.size + 1 > profile.limits.maxDepth) return limit("SVG nesting-depth limit exceeded.")
                     val id = attributes["id"]
                     val targetGlyphId = id?.let(::parseGlyphTargetId)
                     if (id != null && targetGlyphId == null) {
-                        return invalid("font.svg.invalid-glyph-target", "SVG group id must have the form glyph<N>.")
+                        // An ordinary group: its identifier only names it, for a `use` to reference it.
+                        if (!id.isSvgDefinitionId()) return invalid("font.svg.invalid-id", "SVG element id is invalid.")
                     }
                     if (id != null && !elementIds.add(id)) {
                         return invalid("font.svg.duplicate-id", "SVG element ids must be globally unique within a document.")
@@ -846,12 +861,13 @@ private class SvgDocumentParser(
                         continue
                     }
                     if (
-                        stack.lastOrNull()?.name !in PAINT_CONTAINER_ELEMENTS ||
+                        !acceptsReusableChild(stack.lastOrNull()?.name, attributes) ||
                         !selfClosing ||
                         attributes.keys.any { key -> key !in PATH_ATTRIBUTES }
                     ) {
-                        return unsupported("Only self-closing paths with d and fill attributes are supported.")
+                        return unsupported(misplacedElement(stack.lastOrNull()?.name, "Only self-closing paths with d and fill attributes are supported."))
                     }
+                        registerElementId(attributes)?.let { failure -> return failure }
                     val pathData = attributes["d"] ?: return invalid("font.svg.missing-path-data", "SVG path is missing d data.")
                     val effective = when (val result = shapeTransform(attributes, stack.last())) {
                         is FontOperationResult.Success -> result.value
@@ -927,12 +943,13 @@ private class SvgDocumentParser(
 
                 "circle", "ellipse" -> {
                     if (
-                        stack.lastOrNull()?.name !in PAINT_CONTAINER_ELEMENTS ||
+                        !acceptsReusableChild(stack.lastOrNull()?.name, attributes) ||
                         !selfClosing ||
                         attributes.keys.any { key -> key !in (if (name == "circle") CIRCLE_ATTRIBUTES else ELLIPSE_ATTRIBUTES) }
                     ) {
-                        return unsupported("Only self-closing circles and ellipses in the static fill subset are supported.")
+                        return unsupported(misplacedElement(stack.lastOrNull()?.name, "Only self-closing circles and ellipses in the static fill subset are supported."))
                     }
+                        registerElementId(attributes)?.let { failure -> return failure }
                     val cx = parseSvgNumber(attributes.getOrElse("cx") { "0" })
                         ?: return invalid("font.svg.invalid-shape", "SVG $name cx is invalid.")
                     val cy = parseSvgNumber(attributes.getOrElse("cy") { "0" })
@@ -963,12 +980,13 @@ private class SvgDocumentParser(
 
                 "polygon", "polyline" -> {
                     if (
-                        stack.lastOrNull()?.name !in PAINT_CONTAINER_ELEMENTS ||
+                        !acceptsReusableChild(stack.lastOrNull()?.name, attributes) ||
                         !selfClosing ||
                         attributes.keys.any { key -> key !in POLYGON_ATTRIBUTES }
                     ) {
-                        return unsupported("Only self-closing polygons and polylines in the static fill subset are supported.")
+                        return unsupported(misplacedElement(stack.lastOrNull()?.name, "Only self-closing polygons and polylines in the static fill subset are supported."))
                     }
+                        registerElementId(attributes)?.let { failure -> return failure }
                     val points = attributes["points"]
                         ?: return invalid("font.svg.missing-path-data", "SVG polygon points are required.")
                     val commands = when (val result = svgPointsPath(points, if (name == "polygon") 3 else 2)) {
@@ -993,12 +1011,13 @@ private class SvgDocumentParser(
 
                 "line" -> {
                     if (
-                        stack.lastOrNull()?.name !in PAINT_CONTAINER_ELEMENTS ||
+                        !acceptsReusableChild(stack.lastOrNull()?.name, attributes) ||
                         !selfClosing ||
                         attributes.keys.any { key -> key !in LINE_ATTRIBUTES }
                     ) {
-                        return unsupported("Only self-closing lines in the static fill subset are supported.")
+                        return unsupported(misplacedElement(stack.lastOrNull()?.name, "Only self-closing lines in the static fill subset are supported."))
                     }
+                        registerElementId(attributes)?.let { failure -> return failure }
                     for (coordinate in listOf("x1", "y1", "x2", "y2")) {
                         if (parseSvgNumber(attributes.getOrElse(coordinate) { "0" }) == null) {
                             return invalid("font.svg.invalid-shape", "SVG line $coordinate is invalid.")
@@ -1058,12 +1077,13 @@ private class SvgDocumentParser(
                         continue
                     }
                     if (
-                        stack.lastOrNull()?.name !in PAINT_CONTAINER_ELEMENTS ||
+                        !acceptsReusableChild(stack.lastOrNull()?.name, attributes) ||
                         !selfClosing ||
                         attributes.keys.any { key -> key !in RECT_ATTRIBUTES }
                     ) {
-                        return unsupported("Only self-closing rectangles in the static fill subset are supported.")
+                        return unsupported(misplacedElement(stack.lastOrNull()?.name, "Only self-closing rectangles in the static fill subset are supported."))
                     }
+                        registerElementId(attributes)?.let { failure -> return failure }
                     val x = parseSvgNumber(attributes.getOrElse("x") { "0" })
                         ?: return invalid("font.svg.invalid-rect", "SVG rectangle x is invalid.")
                     val y = parseSvgNumber(attributes.getOrElse("y") { "0" })
@@ -1090,15 +1110,16 @@ private class SvgDocumentParser(
 
                 "image" -> {
                     if (
-                        stack.lastOrNull()?.name !in IMAGE_CONTAINER_ELEMENTS ||
+                        !acceptsReusableChild(stack.lastOrNull()?.name, attributes) ||
                         !selfClosing ||
                         attributes.keys.any { key -> key !in IMAGE_ATTRIBUTES }
                     ) {
-                        return unsupported("Only self-closing images with href, x, y, width, height, preserveAspectRatio, transform and id are supported.")
+                        return unsupported(misplacedElement(stack.lastOrNull()?.name, "Only self-closing images with href, x, y, width, height, preserveAspectRatio, transform and id are supported."))
                     }
+                        registerElementId(attributes)?.let { failure -> return failure }
                 }
 
-                else -> return unsupported("SVG element $name is not supported.")
+                else -> return unsupported(misplacedElement(stack.lastOrNull()?.name, "SVG element $name is not supported."))
             }
         }
         if (!rootSeen || stack.isNotEmpty()) return invalid("font.svg.unclosed-element", "SVG root or group element is not closed.")
@@ -3069,12 +3090,12 @@ private const val SVG_NAMESPACE: String = "http://www.w3.org/2000/svg"
 private const val XLINK_NAMESPACE: String = "http://www.w3.org/1999/xlink"
 private val SVG_ATTRIBUTES: Set<String> = setOf("xmlns", "xmlns:xlink", "version", "id", "viewBox", "width", "height", "preserveAspectRatio")
 private val GROUP_ATTRIBUTES: Set<String> = setOf("transform", "id")
-private val PATH_ATTRIBUTES: Set<String> = setOf("d", "fill", "fill-opacity", "clip-path", "transform")
-private val RECT_ATTRIBUTES: Set<String> = setOf("x", "y", "width", "height", "fill", "fill-opacity", "clip-path", "transform")
-private val POLYGON_ATTRIBUTES: Set<String> = setOf("points", "fill", "fill-opacity", "clip-path", "transform")
-private val LINE_ATTRIBUTES: Set<String> = setOf("x1", "y1", "x2", "y2", "fill", "fill-opacity", "clip-path", "transform")
-private val CIRCLE_ATTRIBUTES: Set<String> = setOf("cx", "cy", "r", "fill", "fill-opacity", "clip-path", "transform")
-private val ELLIPSE_ATTRIBUTES: Set<String> = setOf("cx", "cy", "rx", "ry", "fill", "fill-opacity", "clip-path", "transform")
+private val PATH_ATTRIBUTES: Set<String> = setOf("d", "fill", "fill-opacity", "clip-path", "transform", "id")
+private val RECT_ATTRIBUTES: Set<String> = setOf("x", "y", "width", "height", "fill", "fill-opacity", "clip-path", "transform", "id")
+private val POLYGON_ATTRIBUTES: Set<String> = setOf("points", "fill", "fill-opacity", "clip-path", "transform", "id")
+private val LINE_ATTRIBUTES: Set<String> = setOf("x1", "y1", "x2", "y2", "fill", "fill-opacity", "clip-path", "transform", "id")
+private val CIRCLE_ATTRIBUTES: Set<String> = setOf("cx", "cy", "r", "fill", "fill-opacity", "clip-path", "transform", "id")
+private val ELLIPSE_ATTRIBUTES: Set<String> = setOf("cx", "cy", "rx", "ry", "fill", "fill-opacity", "clip-path", "transform", "id")
 private val CLIP_PATH_ATTRIBUTES: Set<String> = setOf("id", "clipPathUnits", "transform")
 private val CLIP_PATH_CHILD_PATH_ATTRIBUTES: Set<String> = setOf("d", "transform")
 private val CLIP_PATH_CHILD_RECT_ATTRIBUTES: Set<String> = setOf("x", "y", "width", "height", "transform")
@@ -3105,8 +3126,13 @@ private val STOP_ATTRIBUTES: Set<String> = setOf("offset", "stop-color", "stop-o
 private val GRADIENT_ELEMENTS: Set<String> = setOf("linearGradient", "radialGradient")
 private val CONTAINER_ELEMENTS: Set<String> = setOf("svg", "g", "defs", "clipPath") + GRADIENT_ELEMENTS
 private val PAINT_CONTAINER_ELEMENTS: Set<String> = setOf("svg", "g")
-/** An image is accepted wherever a shape is, and inside `defs`: nothing of it is read. */
-private val IMAGE_CONTAINER_ELEMENTS: Set<String> = PAINT_CONTAINER_ELEMENTS + "defs"
+/** A group, a shape or an image stands in a paint container, or in `defs` when it carries an identifier. */
+private fun acceptsReusableChild(parent: String?, attributes: Map<String, String>): Boolean =
+    parent in PAINT_CONTAINER_ELEMENTS || (parent == "defs" && attributes.containsKey("id"))
+
+/** What a child of `defs` that is neither identified nor a definition is told; elsewhere, [elsewhere]. */
+private fun misplacedElement(parent: String?, elsewhere: String): String =
+    if (parent == "defs") "SVG defs children must be identified reusable elements, clip paths or gradients." else elsewhere
 private val IMAGE_ATTRIBUTES: Set<String> =
     setOf("href", "xlink:href", "x", "y", "width", "height", "preserveAspectRatio", "transform", "id")
 /** The elements of SVG that describe a document: their source is skipped, nothing of it is read. */

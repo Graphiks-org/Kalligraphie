@@ -131,6 +131,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The documentation site now embeds the API reference for the Kalligraphie modules.
 
 ### Added
+- `:kalligraphie:font:sfnt` accepts identifiers on groups and shapes of SVG-in-OpenType documents, and identified
+  groups and shapes as children of `defs`: validated there, painted only through a glyph target or a `use`.
 - `:kalligraphie:font:sfnt` accepts `image` in SVG-in-OpenType documents without painting it, and skips `title`,
   `desc` and `metadata`, as the OpenType specification lets implementations do.
 - `:kalligraphie:font:core` hands the requested palette (overrides included) and the foreground color to the SVG
