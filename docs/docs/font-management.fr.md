@@ -34,11 +34,15 @@ Le périmètre fonctionnel supporté est volontairement étroit :
   qu’un graphe de schéma 2 ou 3 pour COLR version 1 statique avec CPAL version
   0 ou 1 ;
 - table SVG-in-OpenType version 0 avec documents UTF-8 bruts ou avec un
-  transport gzip mono-membre (encodage compressé du document) :
+  transport gzip mono-membre (encodage compressé du document), placés dans le
+  carré d’em d’après le `viewBox` de leur racine :
   conteneurs `svg` et `g` ; éléments `path` (chemins) auto-fermants avec les
-  commandes `M`, `L`, `H`, `V`, `C`, `S` et `Z` ; et sous-ensemble statique
+  commandes `M`, `L`, `H`, `V`, `C`, `S`, `Q`, `T`, `A` et `Z` ; formes
+  `rect` (rectangle), `polygon` (polygone), `polyline` (ligne brisée),
+  `circle` (cercle) et `ellipse` (`line`, une droite, est validée et ne peint
+  rien) ; et sous-ensemble statique
   `defs` (définitions), `linearGradient` (gradient linéaire), `radialGradient`
-  (gradient radial) et `stop` (arrêt de couleur). Les chemins et rectangles
+  (gradient radial) et `stop` (arrêt de couleur). Les chemins et formes
   acceptent un remplissage `#RRGGBB` ou `fill="none"`, avec un `fill-opacity`
   facultatif, et peuvent référencer un gradient linéaire ou radial concentrique
   local antérieur dans les espaces de coordonnées décrits plus bas. Ils peuvent
@@ -46,7 +50,8 @@ Le périmètre fonctionnel supporté est volontairement étroit :
   `userSpaceOnUse`, avec un unique enfant chemin ou rectangle à angles vifs.
   Les transformations
   `translate`, `scale`, `rotate`, `skewX`, `skewY` et `matrix` (matrice affine
-  à six coefficients) sont prises en charge. Le sous-ensemble exact des
+  à six coefficients) sont prises en charge, sur les groupes comme sur les
+  formes peintes. Le sous-ensemble exact des
   gradients et les exclusions restantes sont décrits ci-dessous ;
 - strikes (tailles matricielles) bitmap schéma version 2, identifiés par leur
   couple exact de pixels par em (ppem) et leur profondeur de bits, jamais par
@@ -397,6 +402,29 @@ invalide ou un SVG mal formé suit le contrat existant de
 `FontDataFailure` typée, tandis qu’un balisage SVG hors du sous-ensemble sûr
 retourne `FontError.UnsupportedRepresentationProfile`.
 
+### Placement du document SVG dans le carré d’em
+
+Comme la spécification OpenType le définit, le viewport (cadre de départ) d’un
+document SVG est le carré d’em de la police, et le `viewBox` de la racine
+`svg` s’y insère selon son `preserveAspectRatio` (conservation des
+proportions) : les neuf alignements de SVG avec `meet` (ajustement, la valeur
+par défaut) ou `slice` (remplissage), ou `none` (aucun). La racine accepte
+aussi `version` et `xmlns:xlink`, ainsi que des longueurs `width`/`height` en
+unités utilisateur ou en `px`, qui déclarent un viewport ensuite mis à
+l’échelle pour remplir le carré d’em. Le placement est un unique nœud
+`Transform` qui enveloppe la peinture de chaque glyphe. Les coordonnées qu’il
+enveloppe restent telles qu’écrites, en unités du document, et un graphe
+d’origine SVG conserve l’axe du document, Y vers le bas : un consommateur qui
+rend Y vers le haut le retourne une fois, autour de l’origine du glyphe. Un
+placement qui ne change rien n’émet aucun nœud. Un document placé a besoin du
+type de nœud `TRANSFORM` et d’une transformation dans le budget du profil ; un
+profil qui n’a pas l’un ou l’autre le refuse avec une erreur typée, non pris en
+charge ou de limite, jamais avec un glyphe sans son échelle.
+`SvgOpenTypeReader.read`, `validateIndex` et `readGlyph` prennent les unités
+par em de la police ; des données de placement mal formées échouent avec
+`font.svg.invalid-units-per-em`, `font.svg.invalid-view-box`,
+`font.svg.invalid-preserve-aspect-ratio` ou `font.svg.invalid-viewport`.
+
 ### Gradients SVG statiques sûrs
 
 Le sous-ensemble accepté de serveurs de peinture comprend des éléments `defs`
@@ -712,7 +740,7 @@ externe ou contenant autrement une URI échoue avant la publication d’une
 ressource, même si la forme référente ne devait ensuite produire aucune encre.
 Une entrée mal formée ou non prise en charge ne publie jamais de graphe partiel.
 
-Le sous-ensemble ne prend pas en charge `viewBox`, les coordonnées en
+Le sous-ensemble ne prend pas en charge les coordonnées en
 pourcentage ou valeurs par défaut de l’espace utilisateur qui dépendent du
 viewport, `href`, `xlink:href`, le rayon focal `fr`, les foyers
 radiaux non concentriques, les gradients `objectBoundingBox` sur `path`, CSS ou

@@ -66,15 +66,25 @@ public class SvgOpenTypeData internal constructor(
 }
 
 /**
- * Decodes the deliberately small, safe SVG-in-OpenType subset implemented by Kalligraphie.
+ * Decodes the SVG-in-OpenType subset implemented by Kalligraphie: small, static, validated as a whole.
  *
  * Only SVG table version 0 with raw UTF-8 or gzip-encoded UTF-8 documents is accepted. Every glyph in a document record
- * is targeted exactly once by either the root `svg` or a descendant `g` whose `id` is exactly
- * `glyph<N>`. Supported documents contain `svg`, `g`, `defs`, `linearGradient`, concentric
- * `radialGradient`, bounded single-child `clipPath`, self-closing `stop`, `path`, and `rect`
- * elements. Groups may contain
+ * is targeted exactly once by either the root `svg` or a descendant `g` whose `id` is exactly `glyph<N>`.
+ *
+ * The root `svg` declares the SVG namespace and may carry `id`, `version`, `xmlns:xlink`, `viewBox`, `width`,
+ * `height` and `preserveAspectRatio`. As the OpenType specification defines it, the initial viewport of a document
+ * is the em square of the face — or the `width` by `height` viewport, in user units or `px`, scaled to fill it —
+ * and the `viewBox` fits into that viewport by its `preserveAspectRatio`, `xMidYMid meet` by default. The placement
+ * is one `GlyphPaintNode.Transform` wrapping each glyph's paint; the coordinates under it stay as authored, in
+ * document units, and an SVG-origin graph keeps the document's y-down axis. A placement that changes nothing emits
+ * no node; a placed document needs the `TRANSFORM` node kind and one unit of the transform budget.
+ *
+ * Supported documents contain `svg`, `g`, `defs`, `linearGradient`, concentric `radialGradient`, bounded
+ * single-child `clipPath`, self-closing `stop`, `path`, `rect`, `polygon`, `polyline`, `circle`, `ellipse` and
+ * `line` elements; a `line` is validated and paints nothing. Groups may contain
  * `translate`, `scale`, `rotate(angle)`, `rotate(angle cx cy)`, `skewX(angle)`, `skewY(angle)`, and
- * six-coefficient SVG `matrix` transforms. Rotation and skew angles use SVG degrees.
+ * six-coefficient SVG `matrix` transforms; the painted shapes may carry the same transforms, composed after
+ * their ancestors'. Rotation and skew angles use SVG degrees.
  * Object-bounding-box and absolute user-space gradients may additionally
  * declare an invertible `gradientTransform` list containing those same operations. A bounded
  * user-space clip definition and its single `path` or sharp-cornered `rect` child may declare the same transform list. At reference
@@ -93,12 +103,15 @@ public class SvgOpenTypeData internal constructor(
  * in an outer path clip under `T * C * P`, where `T` is the shape's effective transform, `C` is the
  * clip definition's transform, and `P` is the clip child transform. The painted shape remains under
  * `T`, and gradient geometry retains its
- * A painted shape may carry `transform`, composed after the transforms of its ancestors.
  * existing `T * G` or `T * B * G` space. Rectangles additionally accept preceding local
- * object-bounding-box or unitless absolute user-space gradients, while paths accept only the
+ * object-bounding-box or unitless absolute user-space gradients, while the other shapes accept only the
  * absolute user-space form. Supported linear and concentric radial gradients normalize to
  * schema-3 portable paints; a radial coordinate mapping is represented by an explicit transform
  * node.
+ *
+ * Malformed data fails as a typed invalid-data error at the `SVG ` table; the placement and shape data of this
+ * subset report `font.svg.invalid-units-per-em`, `font.svg.invalid-view-box`,
+ * `font.svg.invalid-preserve-aspect-ratio`, `font.svg.invalid-viewport` and `font.svg.invalid-shape`.
  * Scripts, network or external references, entities, animation, XML declarations, strokes,
  * masks, other SVG clipping forms, and every unlisted element or attribute are rejected before
  * any [SvgOpenTypeData] is returned.
