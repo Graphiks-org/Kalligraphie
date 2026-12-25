@@ -863,11 +863,13 @@ internal data class TrueTypeFontInstance(
     /**
      * The palette an SVG document names through `var()`: empty when the font has no `CPAL ` table and the default
      * palette is asked for; otherwise the palette [renderVariant] selects, read and overridden as the COLR v1 route
-     * does. A palette the font does not have is unsupported: it is never replaced by another.
+     * does. A palette the font does not have is unsupported: it is never replaced by another. [source] holds the
+     * bytes of the font, already copied by the caller.
      */
     private fun readSvgPalette(
         profile: PaintGraphProfile,
         renderVariant: FontRenderVariantSnapshot,
+        source: ByteArray,
     ): FontOperationResult<List<GlyphColor>> {
         val paletteIndex = renderVariant.cpalPaletteIndex ?: 0
         val cpalRecord = parsedFont.tableRecords["CPAL"]
@@ -881,7 +883,7 @@ internal data class TrueTypeFontInstance(
         if (cpalRecord.length > profile.limits.maxSourceBytes) {
             return failure(FontError.ResourceLimitExceeded("CPAL source-byte limit exceeded.", FontDiagnosticLocation.Table("CPAL")))
         }
-        val cpal = slice(resource.preparedFont.copySourceBytes(), cpalRecord)
+        val cpal = slice(source, cpalRecord)
             ?: return failure(FontError.InvalidFontData("CPAL table exceeds embedded source bytes.", FontDiagnosticLocation.Table("CPAL")))
         val palettes = when (
             val result = CpalPaletteReader.read(
@@ -914,9 +916,10 @@ internal data class TrueTypeFontInstance(
         if (svgRecord.length > profile.limits.maxSourceBytes.toLong()) {
             return failure(FontError.ResourceLimitExceeded("SVG source-byte limit exceeded.", FontDiagnosticLocation.Table("SVG ")))
         }
-        val svg = slice(resource.preparedFont.copySourceBytes(), svgRecord)
+        val source = resource.preparedFont.copySourceBytes()
+        val svg = slice(source, svgRecord)
             ?: return failure(FontError.InvalidFontData("SVG table exceeds embedded source bytes.", FontDiagnosticLocation.Table("SVG ")))
-        val palette = when (val result = readSvgPalette(profile, renderVariant)) {
+        val palette = when (val result = readSvgPalette(profile, renderVariant, source)) {
             is FontOperationResult.Success -> result.value
             is FontOperationResult.Failure -> return result
             is FontOperationResult.Cancelled -> return result
@@ -940,9 +943,10 @@ internal data class TrueTypeFontInstance(
         if (svgRecord.length > profile.limits.maxSourceBytes.toLong()) {
             return failure(FontError.ResourceLimitExceeded("SVG source-byte limit exceeded.", FontDiagnosticLocation.Table("SVG ")))
         }
-        val svg = slice(resource.preparedFont.copySourceBytes(), svgRecord)
+        val source = resource.preparedFont.copySourceBytes()
+        val svg = slice(source, svgRecord)
             ?: return failure(FontError.InvalidFontData("SVG table exceeds embedded source bytes.", FontDiagnosticLocation.Table("SVG ")))
-        val palette = when (val result = readSvgPalette(profile, renderVariant)) {
+        val palette = when (val result = readSvgPalette(profile, renderVariant, source)) {
             is FontOperationResult.Success -> result.value
             is FontOperationResult.Failure -> return result
             is FontOperationResult.Cancelled -> return result
