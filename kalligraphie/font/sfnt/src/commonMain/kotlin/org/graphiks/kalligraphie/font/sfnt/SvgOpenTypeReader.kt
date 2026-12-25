@@ -104,7 +104,8 @@ public class SvgOpenTypeData internal constructor(
  * `N` of the `palette` the caller passes (overrides applied) or a color of the first forms: colors are resolved
  * here, as a COLR v1 solid's, and the graph keeps concrete colors, alpha included. `rgba()` and an eight-digit
  * hex are unsupported. An identified `g`, shape or `use` may stand in `defs`, painted only through a glyph
- * target or a `use`; each `use` is one unit of the authored transform budget, and the transforms of a replayed
+ * target or a `use`; each `use` is one unit of the authored transform budget, at most 64 expansions nest one
+ * inside another, and the transforms of a replayed
  * element were charged once, at its definition. `title`, `desc` and `metadata` are skipped without being read.
  * Shapes accept a color or `fill="none"`. Their optional `fill-opacity` is a finite
  * unitless number or percentage, clamped to `0.0..1.0`. A translucent solid normalizes to an
@@ -1216,6 +1217,8 @@ private class SvgDocumentParser(
                     }
                     val source = captured[target]
                         ?: return unsupported("SVG use references must resolve to a preceding identified element.")
+                    // An expansion is a recursive read: bounded on its own, whatever depth a profile allows.
+                    if (expansionDepth >= MAX_USE_NESTING) return limit("SVG use-nesting limit exceeded.")
                     if (stack.size + 1 > profile.limits.maxDepth) return limit("SVG nesting-depth limit exceeded.")
                     val holder = checkNotNull(parent)
                     val base = try {
@@ -3260,6 +3263,8 @@ private val RADIAL_GRADIENT_ATTRIBUTES: Set<String> = setOf(
 )
 private val STOP_ATTRIBUTES: Set<String> = setOf("offset", "stop-color", "stop-opacity")
 private val USE_ATTRIBUTES: Set<String> = setOf("href", "xlink:href", "x", "y", "transform", "id")
+/** Expansions nested one inside another at most this deep: the reader recurses once per expansion. */
+private const val MAX_USE_NESTING: Int = 64
 private val GRADIENT_ELEMENTS: Set<String> = setOf("linearGradient", "radialGradient")
 private val CONTAINER_ELEMENTS: Set<String> = setOf("svg", "g", "defs", "clipPath") + GRADIENT_ELEMENTS
 /** What an expansion reads nothing of: each was registered where it stands. */

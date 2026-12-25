@@ -395,7 +395,7 @@ A `fill` or a `stop-color` is one of: `#RRGGBB` or `#RGB`; one of the 147 color 
 
 A font that has no `CPAL ` table has no palette: its variables read their fallback. An SVG-only paint asset accepts every render variant; a variant that asks for a palette the font does not have is refused at acquisition.
 
-An identified element — a `g`, a painted shape or a `use` that carries an `id` — may stand in `defs`, where it is validated but painted only through a glyph target or a `use`. A `use` references, with `href` or `xlink:href`, an identified element that precedes it in the document, and replays it under its `transform`, then its `x` and `y`. Each `use` counts as one authored transform operation; a chain that loops is malformed data (`font.svg.circular-use`).
+An identified element — a `g`, a painted shape or a `use` that carries an `id` — may stand in `defs`, where it is validated but painted only through a glyph target or a `use`. A `use` references, with `href` or `xlink:href`, an identified element that precedes it in the document, and replays it under its `transform`, then its `x` and `y`. Each `use` counts as one authored transform operation, at most 64 expansions nest one inside another, and a chain that loops is malformed data (`font.svg.circular-use`).
 
 An `image` is accepted wherever a shape is and paints nothing: images are not rendered. `title`, `desc` and `metadata` are skipped without being read, as the OpenType specification lets implementations do.
 

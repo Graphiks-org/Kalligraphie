@@ -437,7 +437,7 @@ Un `fill` (remplissage) ou un `stop-color` (couleur d’arrêt) est l’une de :
 
 Une police sans table `CPAL ` n’a pas de palette : ses variables lisent leur repli. Un actif de peinture SVG seul accepte toute variante de rendu ; une variante qui demande une palette que la police n’a pas est refusée à l’acquisition.
 
-Un élément identifié — un `g`, une forme peinte ou un `use` qui porte un `id` — peut se trouver dans `defs`, où il est validé mais peint seulement à travers une cible de glyphe ou un `use`. Un `use` référence, par `href` ou `xlink:href`, un élément identifié qui le précède dans le document, et le rejoue sous son `transform`, puis ses `x` et `y`. Chaque `use` compte pour une opération de transformation déclarée ; une chaîne qui boucle est une donnée mal formée (`font.svg.circular-use`).
+Un élément identifié — un `g`, une forme peinte ou un `use` qui porte un `id` — peut se trouver dans `defs`, où il est validé mais peint seulement à travers une cible de glyphe ou un `use`. Un `use` référence, par `href` ou `xlink:href`, un élément identifié qui le précède dans le document, et le rejoue sous son `transform`, puis ses `x` et `y`. Chaque `use` compte pour une opération de transformation déclarée, au plus 64 rejeux s’imbriquent l’un dans l’autre, et une chaîne qui boucle est une donnée mal formée (`font.svg.circular-use`).
 
 Une `image` est acceptée partout où une forme l’est et ne peint rien : les images ne sont pas rendues. `title` (titre), `desc` (description) et `metadata` (métadonnées) sont sautés sans être lus, comme la spécification OpenType y autorise les implémentations.
 

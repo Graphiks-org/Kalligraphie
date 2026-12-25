@@ -292,4 +292,20 @@ class SvgOpenTypeUseTest {
             assertEquals(message, assertIs<FontError.UnsupportedRepresentationProfile>(svgFailure(read(document)), document).message, document)
         }
     }
+    @Test
+    fun useExpansionsNestAtMostSixtyFourDeepWhateverTheProfileAllows() {
+        // Each group replays the previous one: a chain of uses nested one inside the other.
+        fun chain(levels: Int): String {
+            val definitions = buildString {
+                append("""<g id="a0"><rect width="3" height="4" fill="#00008b"/></g>""")
+                for (level in 1..levels) append("""<g id="a$level"><use href="#a${level - 1}"/></g>""")
+            }
+            return """<svg $xlink id="glyph1"><defs>$definitions</defs><use href="#a$levels"/></svg>"""
+        }
+        // A use written in a definition is replayed there too: 64 levels cost the sum of the first 64 integers.
+        val permissive = svgTestProfile(maxDepth = 500, maxSvgTransformOperations = 5_000)
+
+        assertEquals(1, paths(chain(63), permissive).size)
+        assertIs<FontError.ResourceLimitExceeded>(svgFailure(read(chain(64), permissive)))
+    }
 }
