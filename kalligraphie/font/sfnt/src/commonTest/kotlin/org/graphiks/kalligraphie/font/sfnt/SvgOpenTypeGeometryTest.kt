@@ -485,6 +485,15 @@ class SvgOpenTypeGeometryTest {
         svgSuccess(SvgOpenTypeReader.read(svgTestTable(document), 2, svgTestProfile(maxSvgTransformOperations = 2), 1000))
     }
 
+    @Test
+    fun readsAnArcRotationModuloItsTurn() {
+        fun arc(rotation: Double) = pathCommands("M0 0 A30 20 $rotation 0 1 60 40 Z")
+
+        assertEquals(arc(15.0), arc(375.0))
+        // Past what the product with pi can hold: the whole turns are dropped first.
+        for (rotation in listOf(1e16, 1e308)) assertEquals(arc(rotation % 360.0), arc(rotation), "$rotation")
+    }
+
     private data class Point2(val x: Double, val y: Double)
 
     /** The point at [t] of the cubic from [start] through the controls of [c] to its end. */

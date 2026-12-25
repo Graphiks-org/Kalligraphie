@@ -21,7 +21,8 @@ private const val QUARTER_TURN: Double = PI / 2.0
  *
  * Radii that cannot reach both endpoints are scaled up until they can. The arc is cut into at most four equal
  * segments of at most a quarter turn, each one cubic segment with its controls at `4/3 * tan(sweep / 4)` along the
- * tangents. Coincident endpoints draw nothing; a zero radius draws a straight line.
+ * tangents. A rotation of any finite magnitude is read modulo a turn. Coincident endpoints draw nothing; a zero
+ * radius draws a straight line.
  */
 internal fun svgArcToCubics(
     x0: Double,
@@ -38,7 +39,9 @@ internal fun svgArcToCubics(
     var radiusX = abs(rx)
     var radiusY = abs(ry)
     if (radiusX == 0.0 || radiusY == 0.0) return FontOperationResult.Success(listOf(RawPathCommand.LineTo(Point(x1, y1))))
-    val phi = rotationDegrees * PI / 180.0
+    // The whole turns are dropped first: past 5.7e307 degrees the product with pi is not finite, and sine and
+    // cosine of a huge angle depend on the platform.
+    val phi = (rotationDegrees % 360.0) * PI / 180.0
     val cosPhi = cos(phi)
     val sinPhi = sin(phi)
     val halfDx = (x0 - x1) / 2.0
@@ -82,11 +85,12 @@ internal fun svgArcToCubics(
         val from = startAngle + sweepAngle * index / segments
         val to = startAngle + sweepAngle * (index + 1) / segments
         val alpha = 4.0 / 3.0 * tan((to - from) / 4.0)
+        val start = at(from)
         val end = if (index == segments - 1) Point(x1, y1) else at(to)
         val startTangent = tangentAt(from)
         val endTangent = tangentAt(to)
         commands += RawPathCommand.CubicTo(
-            control1 = Point(at(from).x + alpha * startTangent.x, at(from).y + alpha * startTangent.y),
+            control1 = Point(start.x + alpha * startTangent.x, start.y + alpha * startTangent.y),
             control2 = Point(end.x - alpha * endTangent.x, end.y - alpha * endTangent.y),
             endpoint = end,
         )
