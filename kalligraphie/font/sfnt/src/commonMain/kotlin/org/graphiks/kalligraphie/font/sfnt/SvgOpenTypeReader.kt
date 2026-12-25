@@ -77,7 +77,9 @@ public class SvgOpenTypeData internal constructor(
  * and the `viewBox` fits into that viewport by its `preserveAspectRatio`, `xMidYMid meet` by default. The placement
  * is one `GlyphPaintNode.Transform` wrapping each glyph's paint; the coordinates under it stay as authored, in
  * document units, and an SVG-origin graph keeps the document's y-down axis. A placement that changes nothing emits
- * no node; a placed document needs the `TRANSFORM` node kind and one unit of the transform budget.
+ * no node; a placed document needs the `TRANSFORM` node kind, so a profile of schema 2 or later, and one
+ * of the transform budget. A root length in another unit than user units or `px`, and the `defer` keyword of
+ * `preserveAspectRatio`, are valid SVG that the subset does not read: unsupported, not malformed.
  *
  * Supported documents contain `svg`, `g`, `defs`, `linearGradient`, concentric `radialGradient`, bounded
  * single-child `clipPath`, self-closing `stop`, `path`, `rect`, `polygon`, `polyline`, `circle`, `ellipse` and

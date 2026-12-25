@@ -417,13 +417,17 @@ enveloppe restent telles qu’écrites, en unités du document, et un graphe
 d’origine SVG conserve l’axe du document, Y vers le bas : un consommateur qui
 rend Y vers le haut le retourne une fois, autour de l’origine du glyphe. Un
 placement qui ne change rien n’émet aucun nœud. Un document placé a besoin du
-type de nœud `TRANSFORM` et d’une transformation dans le budget du profil ; un
-profil qui n’a pas l’un ou l’autre le refuse avec une erreur typée, non pris en
-charge ou de limite, jamais avec un glyphe sans son échelle.
+type de nœud `TRANSFORM`, donc d’un profil de schéma 2 ou ultérieur, et d’une
+transformation dans le budget du profil ; un profil qui n’a pas l’un ou l’autre
+le refuse avec une erreur typée, non pris en charge ou de limite, jamais avec
+un glyphe sans son échelle. Une longueur dans une autre unité que les unités
+utilisateur ou `px`, ou le mot-clé `defer` de `preserveAspectRatio`, est du SVG
+valide que le sous-ensemble ne lit pas : non pris en charge, et non mal formé.
 `SvgOpenTypeReader.read`, `validateIndex` et `readGlyph` prennent les unités
-par em de la police ; des données de placement mal formées échouent avec
-`font.svg.invalid-units-per-em`, `font.svg.invalid-view-box`,
-`font.svg.invalid-preserve-aspect-ratio` ou `font.svg.invalid-viewport`.
+par em de la police ; des données de placement ou de forme mal formées échouent
+avec `font.svg.invalid-units-per-em`, `font.svg.invalid-view-box`,
+`font.svg.invalid-preserve-aspect-ratio`, `font.svg.invalid-viewport` ou
+`font.svg.invalid-shape`.
 
 ### Gradients SVG statiques sûrs
 

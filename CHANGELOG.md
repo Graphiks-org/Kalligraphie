@@ -135,7 +135,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `version` and `xmlns:xlink`, and its `viewBox`, `width`, `height` and `preserveAspectRatio` give one
   `GlyphPaintNode.Transform` that wraps each glyph's paint, in document units (y down). The basic shapes
   `polygon`, `polyline`, `circle`, `ellipse` and `line`, a `transform` on the painted shapes, and the path
-  commands `Q`, `T` and `A` (as cubic segments) are read. A placed document needs the `TRANSFORM` node kind.
+  commands `Q`, `T` and `A` (as cubic segments) are read. A placed document needs the `TRANSFORM` node kind, so a profile of schema 2 or later.
   `SvgOpenTypeReader.read`, `validateIndex` and `readGlyph` take `unitsPerEm`: recompile consumers that call
   them.
 - The golden fingerprint claim is executed by CI on every platform the library ships: `.github/workflows/golden-portability.yml` runs the `:kalligraphie:e2e` verification on the five runner architectures of the JVM artifact (Linux and macOS, x64 and arm64, and Windows x64), in the Android unit-test compilation, on the Android device runtime under ART, and in the iOS simulator test binary — each against the same committed manifest, with no numeric tolerance and no per-platform record. The iOS job also runs the `:kalligraphie:raster-cpu` portable suite, which no workflow executed before.

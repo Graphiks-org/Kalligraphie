@@ -376,12 +376,16 @@ one `Transform` node wrapping each glyph's paint. The coordinates under it stay
 as authored, in document units, and an SVG-origin graph keeps the document's
 y-down axis: a consumer that renders y up flips it once, around the glyph
 origin. A placement that changes nothing emits no node. A placed document needs
-the `TRANSFORM` node kind and one transform in the profile's budget; a profile
-without either refuses it with a typed unsupported or limit error, never an
-unscaled glyph. `SvgOpenTypeReader.read`, `validateIndex` and `readGlyph` take
-the units per em of the face; malformed placement data fails as
+the `TRANSFORM` node kind, so a profile of schema 2 or later, and one transform
+in the profile's budget; a profile without either refuses it with a typed
+unsupported or limit error, never an unscaled glyph. A length in another unit
+than user units or `px`, or the `defer` keyword of `preserveAspectRatio`, is
+valid SVG that the subset does not read: unsupported, not malformed.
+`SvgOpenTypeReader.read`, `validateIndex` and `readGlyph` take the units per em
+of the face; malformed placement or shape data fails as
 `font.svg.invalid-units-per-em`, `font.svg.invalid-view-box`,
-`font.svg.invalid-preserve-aspect-ratio` or `font.svg.invalid-viewport`.
+`font.svg.invalid-preserve-aspect-ratio`, `font.svg.invalid-viewport` or
+`font.svg.invalid-shape`.
 
 ### Safe static SVG gradients
 
