@@ -409,6 +409,25 @@ class SvgInOpenTypeGlyphRepresentationTest {
     }
 
     @Test
+    fun keywordsAndRgbPaintGradientStops() {
+        val document = """
+            <svg xmlns="http://www.w3.org/2000/svg" id="glyph1">
+              <defs><linearGradient id="g" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stop-color="darkblue"/><stop offset="100%" stop-color="rgb(0,170,179)"/>
+              </linearGradient></defs>
+              <rect width="200" height="430" fill="url(#g)"/>
+            </svg>
+        """.trimIndent()
+
+        val paint = assertIs<GlyphRepresentation.Paint>(resolveSvgDocument(document, listOf(gradientProfile())).representation).paint
+
+        assertEquals(
+            listOf(GlyphPaintColorStop(0.0, GlyphColor(0, 0, 0x8B), 1.0), GlyphPaintColorStop(1.0, GlyphColor(0, 170, 179), 1.0)),
+            paint.nodes.filterIsInstance<GlyphPaintNode.LinearGradient>().single().colorLine.colorStops,
+        )
+    }
+
+    @Test
     fun rectangularClipChildDefaultsItsOmittedOriginToZero() {
         val document = """
             <svg xmlns="http://www.w3.org/2000/svg" id="glyph1">

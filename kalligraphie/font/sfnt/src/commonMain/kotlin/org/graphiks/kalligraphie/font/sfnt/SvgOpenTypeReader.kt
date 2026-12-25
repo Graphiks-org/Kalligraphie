@@ -785,7 +785,7 @@ private class SvgDocumentParser(
                     val rawOffset = parseSvgFraction(attributes.getOrElse("offset") { "0" })
                         ?: return invalid("font.svg.invalid-stop-offset", "SVG stop offset is invalid.")
                     val color = parseColor(attributes.getOrElse("stop-color") { "#000000" })
-                        ?: return unsupported("Only #RRGGBB SVG stop colors are supported.")
+                        ?: return unsupported("SVG colors must be a hex triplet, a keyword or rgb().")
                     val rawOpacity = parseSvgFraction(attributes.getOrElse("stop-opacity") { "1" })
                         ?: return invalid("font.svg.invalid-stop-opacity", "SVG stop opacity is invalid.")
                     pendingGradient?.addStop(rawOffset, color, rawOpacity)
@@ -859,7 +859,7 @@ private class SvgDocumentParser(
                     val solid = parseColor(fill)
                     val gradient = if (solid == null) {
                         val reference = parseLocalPaintReference(fill)
-                            ?: return unsupported("Only #RRGGBB or preceding local gradient references are supported for SVG paths.")
+                            ?: return unsupported("SVG colors must be a hex triplet, a keyword or rgb().")
                         gradients[reference]
                             ?: return unsupported("SVG path gradient references must resolve to a preceding local definition.")
                     } else {
@@ -1172,7 +1172,7 @@ private class SvgDocumentParser(
         val solid = parseColor(fill)
         val gradient = if (solid == null) {
             val reference = parseLocalPaintReference(fill)
-                ?: return unsupported("Only #RRGGBB or preceding local gradient references are supported for SVG $shapes.")
+                ?: return unsupported("SVG colors must be a hex triplet, a keyword or rgb().")
             gradients[reference]
                 ?: return unsupported("SVG $shapes gradient references must resolve to a preceding local definition.")
         } else {
@@ -2973,13 +2973,7 @@ private fun String.isSvgDefinitionId(): Boolean =
         (first().isLetter() || first() == '_') &&
         drop(1).all { character -> character.isLetterOrDigit() || character in setOf('_', '-', '.') }
 
-private fun parseColor(value: String): GlyphColor? {
-    if (value.length != 7 || value.firstOrNull() != '#') return null
-    val red = value.substring(1, 3).toIntOrNull(16) ?: return null
-    val green = value.substring(3, 5).toIntOrNull(16) ?: return null
-    val blue = value.substring(5, 7).toIntOrNull(16) ?: return null
-    return GlyphColor(red, green, blue)
-}
+private fun parseColor(value: String): GlyphColor? = parseSvgColorLiteral(value)
 
 private fun parseGlyphTargetId(value: String): Int? {
     val suffix = value.removePrefix("glyph")

@@ -131,6 +131,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The documentation site now embeds the API reference for the Kalligraphie modules.
 
 ### Added
+- `:kalligraphie:font:sfnt` accepts the 147 SVG 1.1 color keywords, three-digit hex and `rgb()` in SVG-in-OpenType
+  documents, as the OpenType specification requires; `rgba()` and eight-digit hex stay unsupported, as it forbids.
 - SVG-in-OpenType documents are placed in the em square in `:kalligraphie:font:sfnt`: the root `svg` accepts
   `version` and `xmlns:xlink`, and its `viewBox`, `width`, `height` and `preserveAspectRatio` give one
   `GlyphPaintNode.Transform` that wraps each glyph's paint, in document units (y down). The basic shapes
