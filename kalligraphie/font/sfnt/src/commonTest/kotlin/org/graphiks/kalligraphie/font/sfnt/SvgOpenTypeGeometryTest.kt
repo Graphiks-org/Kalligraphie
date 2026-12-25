@@ -222,33 +222,35 @@ class SvgOpenTypeGeometryTest {
 
     @Test
     fun rejectsUnusableAspectRatiosAndRootLengths() {
-        val cases = listOf(
-            """preserveAspectRatio="defer xMidYMid meet"""" to "font.svg.invalid-preserve-aspect-ratio",
+        fun read(attributes: String) = SvgOpenTypeReader.read(
+            svgTestTable(
+                """<svg id="glyph1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" $attributes><rect width="1" height="1" fill="#00008b"/></svg>""",
+            ),
+            2,
+            svgTestProfile(schemaVersion = 2, nodeKinds = listOf(GlyphPaintNodeKind.PATH, GlyphPaintNodeKind.TRANSFORM), maxTransforms = 1),
+            2048,
+        )
+        val malformed = listOf(
             """preserveAspectRatio="center"""" to "font.svg.invalid-preserve-aspect-ratio",
             """preserveAspectRatio="xMidYMid stretch"""" to "font.svg.invalid-preserve-aspect-ratio",
-            """width="50%"""" to "font.svg.invalid-viewport",
-            """width="50%" height="50%"""" to "font.svg.invalid-viewport",
-            """height="0"""" to "font.svg.invalid-viewport",
-            """width="1000"""" to "font.svg.invalid-viewport", // one without the other
+            """preserveAspectRatio="xMidYMid defer"""" to "font.svg.invalid-preserve-aspect-ratio",
+            """height="0"""" to "font.svg.invalid-viewport", // one without the other
             """width="1e"""" to "font.svg.invalid-viewport",
+            """width="-5" height="5"""" to "font.svg.invalid-viewport",
+            """width="5foo" height="5foo"""" to "font.svg.invalid-viewport",
         )
-        for ((attributes, code) in cases) {
-            val document =
-                """<svg id="glyph1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" $attributes><rect width="1" height="1" fill="#00008b"/></svg>"""
-
-            assertEquals(
-                code,
-                assertIs<FontError.FontDataFailure>(
-                    svgFailure(
-                        SvgOpenTypeReader.read(
-                            svgTestTable(document), 2,
-                            svgTestProfile(schemaVersion = 2, nodeKinds = listOf(GlyphPaintNodeKind.PATH, GlyphPaintNodeKind.TRANSFORM), maxTransforms = 1),
-                            2048,
-                        ),
-                    ),
-                ).code,
-                attributes,
-            )
+        for ((attributes, code) in malformed) {
+            assertEquals(code, assertIs<FontError.FontDataFailure>(svgFailure(read(attributes))).code, attributes)
+        }
+        // Valid SVG that this subset does not read is unsupported, not malformed: a length in another unit of
+        // SVG 1.1, or `defer`, which only means something on an image.
+        val unread = listOf(
+            """width="50%" height="50%"""",
+            """width="1em" height="1em"""",
+            """preserveAspectRatio="defer xMidYMid meet"""",
+        )
+        for (attributes in unread) {
+            assertIs<FontError.UnsupportedRepresentationProfile>(svgFailure(read(attributes)), attributes)
         }
     }
 

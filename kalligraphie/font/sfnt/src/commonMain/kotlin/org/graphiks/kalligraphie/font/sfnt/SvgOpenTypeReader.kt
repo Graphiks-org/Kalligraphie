@@ -2993,6 +2993,9 @@ private fun requireOpenContour(open: Boolean): Unit? = if (open) Unit else null
 /** The typed failure of malformed SVG data, for the files of this package that read parts of a document. */
 internal fun svgInvalid(code: String, message: String): FontOperationResult.Failure = invalid(code, message)
 
+/** The typed failure of data outside the SVG subset, for the files of this package that read parts of a document. */
+internal fun svgUnsupported(message: String): FontOperationResult.Failure = unsupported(message)
+
 private fun invalid(code: String, message: String): FontOperationResult.Failure =
     FontOperationResult.Failure(FontError.FontDataFailure(code, message, FontDiagnosticLocation.Table("SVG ")))
 

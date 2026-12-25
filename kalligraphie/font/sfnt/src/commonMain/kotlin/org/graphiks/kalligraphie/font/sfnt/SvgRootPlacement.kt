@@ -70,10 +70,11 @@ private const val INVALID_VIEW_BOX: String = "SVG viewBox needs four finite numb
 
 /**
  * Reads `preserveAspectRatio`: one of the nine alignments of SVG 1.1, followed by `meet` (the default) or
- * `slice`, or `none`.
+ * `slice`, or `none`. The `defer` keyword is valid SVG 1.1, for images: this subset does not read it.
  */
 internal fun parseSvgAspectRatio(value: String): FontOperationResult<SvgAspectRatio> {
     val words = value.split(' ', '\t', '\r', '\n').filter { it.isNotEmpty() }
+    if (words.firstOrNull() == "defer") return svgUnsupported("SVG defer preserveAspectRatio is not supported.")
     val alignment = SVG_ALIGNMENTS[words.firstOrNull()]
     val aspect = when {
         words == listOf("none") -> SvgAspectRatio(0.0, 0.0, none = true)
@@ -92,18 +93,23 @@ internal fun parseSvgAspectRatio(value: String): FontOperationResult<SvgAspectRa
 
 private const val INVALID_ASPECT_RATIO: String = "SVG preserveAspectRatio is invalid."
 
+/** The units of a length in SVG 1.1 other than user units and `px`: valid data that has no meaning in a font. */
+private val UNREAD_LENGTH_UNITS: List<String> = listOf("em", "ex", "in", "cm", "mm", "pt", "pc", "%")
+
 /**
- * Reads a length of the root `svg`: a number in user units, or in `px`; finite and positive. The relative and
- * absolute units of CSS have no meaning in a font.
+ * Reads a length of the root `svg`: a number in user units, or in `px`; finite and positive. A number in
+ * another unit of SVG 1.1 is valid data this subset does not read; anything else is malformed.
  */
 internal fun parseSvgRootLength(value: String, name: String): FontOperationResult<Double> {
     val text = value.trim(' ', '\t', '\r', '\n')
     val numberText = if (text.endsWith("px")) text.dropLast(2) else text
     val length = readSvgNumberList(numberText, 1)?.get(0)
-    if (length == null || length <= 0.0) {
-        return invalidSvg("font.svg.invalid-viewport", "SVG root $name must be a positive length in user units or px.")
+    if (length != null && length > 0.0) return FontOperationResult.Success(length)
+    val unit = UNREAD_LENGTH_UNITS.firstOrNull { text.endsWith(it) }
+    if (unit != null && readSvgNumberList(text.dropLast(unit.length), 1) != null) {
+        return svgUnsupported("SVG root $name in $unit is not supported: user units or px only.")
     }
-    return FontOperationResult.Success(length)
+    return invalidSvg("font.svg.invalid-viewport", "SVG root $name must be a positive length in user units or px.")
 }
 
 /**
