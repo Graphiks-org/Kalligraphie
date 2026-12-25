@@ -494,6 +494,45 @@ class SvgOpenTypeGeometryTest {
         for (rotation in listOf(1e16, 1e308)) assertEquals(arc(rotation % 360.0), arc(rotation), "$rotation")
     }
 
+    @Test
+    fun everyGlyphTargetOfAPlacedDocumentTakesThePlacement() {
+        val document =
+            """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 1000 1000 1000"><g id="glyph1"><rect width="1" height="1" fill="#00008b"/></g><g id="glyph2"><rect width="2" height="2" fill="#00008b"/></g></svg>"""
+        val data = svgSuccess(
+            SvgOpenTypeReader.read(
+                svgTestTable(document, 1, 2), 3,
+                svgTestProfile(schemaVersion = 2, nodeKinds = listOf(GlyphPaintNodeKind.PATH, GlyphPaintNodeKind.TRANSFORM), maxTransforms = 1),
+                2048,
+            ),
+        )
+
+        for (glyph in listOf(1, 2)) {
+            val paint = assertIs<SvgGlyphPaint.Paint>(data.glyphPaint(GlyphId(glyph)), "glyph $glyph").paint
+            val transform = assertIs<GlyphPaintNode.Transform>(paint.nodes[paint.rootNode], "glyph $glyph")
+            assertEquals(2.048, transform.matrix.xx, 1e-9, "glyph $glyph")
+            assertEquals(-2048.0, transform.matrix.dy, 1e-9, "glyph $glyph")
+        }
+    }
+
+    @Test
+    fun aPlacedDocumentWithoutInkNeedsNoTransformCapability() {
+        val document =
+            """<svg id="glyph1" xmlns="http://www.w3.org/2000/svg" viewBox="0 1000 1000 1000"><line x1="0" y1="0" x2="1" y2="1"/></svg>"""
+
+        assertEquals(
+            SvgGlyphPaint.Empty,
+            svgSuccess(SvgOpenTypeReader.read(svgTestTable(document), 2, svgTestProfile(), 2048)).glyphPaint(GlyphId(1)),
+        )
+    }
+
+    @Test
+    fun relativeArcsAndSmoothQuadraticsMatchTheirAbsoluteForms() {
+        assertEquals(pathCommands("M10 20 L60 20 A30 20 15 0 1 10 20"), pathCommands("m10 20 l50 0 a30 20 15 0 1 -50 0"))
+        val absolute = pathCommands("M10 20 Q20 0 30 20 T50 20 T70 20")
+        assertEquals(absolute, pathCommands("m10 20 q10 -20 20 0 t20 0 t20 0"))
+        assertEquals(absolute, pathCommands("m10 20 q10 -20 20 0 T50 20 t20 0"))
+    }
+
     private data class Point2(val x: Double, val y: Double)
 
     /** The point at [t] of the cubic from [start] through the controls of [c] to its end. */
