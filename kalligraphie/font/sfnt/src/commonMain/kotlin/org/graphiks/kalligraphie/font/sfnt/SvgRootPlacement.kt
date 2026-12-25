@@ -1,7 +1,5 @@
 package org.graphiks.kalligraphie.font.sfnt
 
-import org.graphiks.kalligraphie.api.FontDiagnosticLocation
-import org.graphiks.kalligraphie.api.FontError
 import org.graphiks.kalligraphie.api.FontOperationResult
 
 /** An SVG `viewBox`: the rectangle of a document, in user units, that its viewport shows. */
@@ -164,5 +162,4 @@ private fun placementOf(
     return FontOperationResult.Success(placement)
 }
 
-private fun invalidSvg(code: String, message: String): FontOperationResult.Failure =
-    FontOperationResult.Failure(FontError.FontDataFailure(code, message, FontDiagnosticLocation.Table("SVG ")))
+private fun invalidSvg(code: String, message: String): FontOperationResult.Failure = svgInvalid(code, message)

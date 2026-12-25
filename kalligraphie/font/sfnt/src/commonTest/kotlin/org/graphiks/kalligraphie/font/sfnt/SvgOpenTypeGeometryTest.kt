@@ -123,7 +123,7 @@ class SvgOpenTypeGeometryTest {
 
     @Test
     fun rejectsAViewBoxWithoutFourFinitePositiveDimensions() {
-        for (viewBox in listOf("0 0 0 1000", "0 0 1000 -1", "0 0 1000", "0 0 1000 1000 7", "0 0 1e400 1000", "0 0 1000px 1000", "0 0 1e400,1000")) {
+        for (viewBox in listOf("0 0 0 1000", "0 0 1000 -1", "0 0 1000", "0 0 1000 1000 7", "0 0 1e400 1000", "0 0 1000px 1000", "0 0 1e400,1000", "0 0 1000 1000,")) {
             val document = """<svg id="glyph1" xmlns="http://www.w3.org/2000/svg" viewBox="$viewBox"><rect width="1" height="1" fill="#00008b"/></svg>"""
 
             val error = assertIs<FontError.FontDataFailure>(
@@ -244,5 +244,51 @@ class SvgOpenTypeGeometryTest {
                 attributes,
             )
         }
+    }
+
+    @Test
+    fun normalizesAPolygonAndAPolylineToTheSameClosedContour() {
+        val expected = listOf(
+            GlyphPaintPathCommand.MoveTo(120.0, 500.0), GlyphPaintPathCommand.LineTo(280.0, 500.0),
+            GlyphPaintPathCommand.LineTo(435.0, 342.0), GlyphPaintPathCommand.LineTo(208.0, 342.0), GlyphPaintPathCommand.Close,
+        )
+        for (element in listOf("polygon", "polyline")) {
+            val document = """<svg id="glyph1" xmlns="http://www.w3.org/2000/svg"><$element points="120,500 280,500 435,342 208,342" fill="#00008b"/></svg>"""
+
+            assertEquals(expected, assertIs<GlyphPaintNode.Path>(placed(document).nodes[0]).path.commands, element)
+        }
+    }
+
+    @Test
+    fun rejectsPointListsThatAreNotWholeCouplesOrTooShort() {
+        val cases = listOf(
+            "polygon" to "1,2 3", "polyline" to "1,2 3", "polygon" to "1,2 3,4", "polyline" to "1,2", "polygon" to "1,2 3,4 5,6,",
+        )
+        for ((element, points) in cases) {
+            val document = """<svg id="glyph1" xmlns="http://www.w3.org/2000/svg"><$element points="$points" fill="#00008b"/></svg>"""
+
+            assertEquals(
+                "font.svg.invalid-shape",
+                assertIs<FontError.FontDataFailure>(svgFailure(SvgOpenTypeReader.read(svgTestTable(document), 2, svgTestProfile(), 1000))).code,
+                "$element $points",
+            )
+        }
+        val absent = """<svg id="glyph1" xmlns="http://www.w3.org/2000/svg"><polygon fill="#00008b"/></svg>"""
+        assertEquals(
+            "font.svg.missing-path-data",
+            assertIs<FontError.FontDataFailure>(svgFailure(SvgOpenTypeReader.read(svgTestTable(absent), 2, svgTestProfile(), 1000))).code,
+        )
+    }
+
+    @Test
+    fun aLineIsValidAndPaintsNothing() {
+        val document = """<svg id="glyph1" xmlns="http://www.w3.org/2000/svg"><line x1="1" y1="2" x2="3" y2="4" fill="#00008b"/></svg>"""
+
+        assertEquals(SvgGlyphPaint.Empty, svgSuccess(SvgOpenTypeReader.read(svgTestTable(document), 2, svgTestProfile(), 1000)).glyphPaint(GlyphId(1)))
+        val bidon = """<svg id="glyph1" xmlns="http://www.w3.org/2000/svg"><line x1="a" y1="2" x2="3" y2="4"/></svg>"""
+        assertEquals(
+            "font.svg.invalid-shape",
+            assertIs<FontError.FontDataFailure>(svgFailure(SvgOpenTypeReader.read(svgTestTable(bidon), 2, svgTestProfile(), 1000))).code,
+        )
     }
 }

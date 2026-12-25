@@ -875,6 +875,46 @@ private class SvgDocumentParser(
                     )?.let { failure -> return failure }
                 }
 
+                "polygon", "polyline" -> {
+                    if (
+                        stack.lastOrNull()?.name !in PAINT_CONTAINER_ELEMENTS ||
+                        !selfClosing ||
+                        attributes.keys.any { key -> key !in POLYGON_ATTRIBUTES }
+                    ) {
+                        return unsupported("Only self-closing polygons and polylines in the static fill subset are supported.")
+                    }
+                    val points = attributes["points"]
+                        ?: return invalid("font.svg.missing-path-data", "SVG polygon points are required.")
+                    val commands = when (val result = svgPointsPath(points, if (name == "polygon") 3 else 2)) {
+                        is FontOperationResult.Success -> result.value
+                        is FontOperationResult.Failure -> return result
+                        is FontOperationResult.Cancelled -> continue
+                    }
+                    paintShape(
+                        attributes = attributes,
+                        shapes = "polygons and polylines",
+                        empty = false,
+                        materialize = { transform -> materializePath(commands, transform) },
+                        rectangle = null,
+                        element = stack.last(),
+                    ).failureOrNull()?.let { failure -> return failure }
+                }
+
+                "line" -> {
+                    if (
+                        stack.lastOrNull()?.name !in PAINT_CONTAINER_ELEMENTS ||
+                        !selfClosing ||
+                        attributes.keys.any { key -> key !in LINE_ATTRIBUTES }
+                    ) {
+                        return unsupported("Only self-closing lines in the static fill subset are supported.")
+                    }
+                    for (coordinate in listOf("x1", "y1", "x2", "y2")) {
+                        if (parseSvgNumber(attributes.getOrElse(coordinate) { "0" }) == null) {
+                            return invalid("font.svg.invalid-shape", "SVG line $coordinate is invalid.")
+                        }
+                    }
+                }
+
                 "rect" -> {
                     if (stack.lastOrNull()?.name == "clipPath") {
                         if (
@@ -940,67 +980,14 @@ private class SvgDocumentParser(
                         ?: return invalid("font.svg.invalid-rect", "SVG rectangle width is required and must be finite.")
                     val height = attributes["height"]?.let(::parseSvgNumber)
                         ?: return invalid("font.svg.invalid-rect", "SVG rectangle height is required and must be finite.")
-                    if (width < 0.0 || height < 0.0) {
-                        return invalid("font.svg.invalid-rect", "SVG rectangle dimensions must be non-negative.")
-                    }
-                    val fillOpacity = parseSvgFraction(attributes.getOrElse("fill-opacity") { "1" })
-                        ?.coerceIn(0.0, 1.0)
-                        ?: return invalid("font.svg.invalid-fill-opacity", "SVG fill opacity is invalid.")
-                    val fill = attributes.getOrElse("fill") { "#000000" }
-                    val clipPath = when (val reference = attributes["clip-path"]) {
-                        null -> null
-                        else -> {
-                            val id = parseLocalPaintReference(reference)
-                                ?: return unsupported("SVG clip-path must be a local url(#id) reference.")
-                            clipPaths[id]
-                                ?: return unsupported("SVG clip-path references must resolve to a preceding local clipPath definition.")
-                        }
-                    }
-                    if (fill == "none") continue
-                    val solid = parseColor(fill)
-                    val gradient = if (solid == null) {
-                        val reference = parseLocalPaintReference(fill)
-                            ?: return unsupported("Only #RRGGBB or preceding local gradient references are supported for SVG rectangles.")
-                        gradients[reference]
-                            ?: return unsupported("SVG rectangle gradient references must resolve to a preceding local definition.")
-                    } else {
-                        null
-                    }
-                    if (width == 0.0 || height == 0.0) continue
-                    if (fillOpacity != 0.0 && clipPath == null && !stack.last().transform.preservesArea) continue
-                    val path = when (val result = rectanglePath(x, y, width, height, stack.last().transform)) {
-                        is FontOperationResult.Success -> result.value
-                        is FontOperationResult.Failure -> return result
-                        is FontOperationResult.Cancelled -> return result
-                    }
-                    val clip = when (val materialized = clipPath?.materialize(stack.last().transform)) {
-                        null -> null
-                        is FontOperationResult.Success -> materialized.value
-                        is FontOperationResult.Failure -> return materialized
-                        is FontOperationResult.Cancelled -> return materialized
-                    }
-                    val target = stack.last().glyphTargetId?.let(glyphs::get) ?: unassignedPaint
-                    if (solid != null) {
-                        target.appendSolidPath(
-                            path = path,
-                            color = solid,
-                            opacity = fillOpacity,
-                            clipPath = clip?.path,
-                            omitPaint = !stack.last().transform.preservesArea || clip?.preservesArea == false,
-                            profile = profile,
-                        )?.let { failure -> return failure }
-                        continue
-                    }
-                    target.appendGradientPath(
-                        path = path,
-                        clipPath = clip?.path,
-                        clipPathPreservesArea = clip?.preservesArea != false,
-                        definition = checkNotNull(gradient).withFillOpacity(fillOpacity),
+                    paintShape(
+                        attributes = attributes,
+                        shapes = "rectangles",
+                        empty = width == 0.0 || height == 0.0,
+                        materialize = { transform -> rectanglePath(x, y, width, height, transform) },
                         rectangle = SvgRectangle(x, y, width, height),
-                        transform = stack.last().transform,
-                        omitPaint = fillOpacity == 0.0,
-                        profile = profile,
-                    )?.let { failure -> return failure }
+                        element = stack.last(),
+                    ).failureOrNull()?.let { failure -> return failure }
                 }
 
                 else -> return unsupported("SVG element $name is not supported.")
@@ -1062,6 +1049,86 @@ private class SvgDocumentParser(
         }
         is FontOperationResult.Failure -> this
         is FontOperationResult.Cancelled -> null
+    }
+
+    /** The failure of [this] result, or `null` when it succeeded or was cancelled. */
+    private fun FontOperationResult<Unit>.failureOrNull(): FontOperationResult.Failure? =
+        this as? FontOperationResult.Failure
+
+    /**
+     * Paints a self-closing filled shape with the paint attributes of [attributes] (`fill`, `fill-opacity`,
+     * `clip-path`), under the transform of the current element. [materialize] gives the shape's path in that
+     * transform. [rectangle] is the shape itself when it is a rectangle, the only shape an object-bounding-box
+     * gradient may paint; [empty] when the shape has no area. [shapes] names the kind of shape in failures.
+     */
+    private fun paintShape(
+        attributes: Map<String, String>,
+        shapes: String,
+        empty: Boolean,
+        materialize: (AffineTransform) -> FontOperationResult<GlyphPaintPath>,
+        rectangle: SvgRectangle?,
+        element: SvgElement,
+    ): FontOperationResult<Unit> {
+        val fillOpacity = parseSvgFraction(attributes.getOrElse("fill-opacity") { "1" })
+            ?.coerceIn(0.0, 1.0)
+            ?: return invalid("font.svg.invalid-fill-opacity", "SVG fill opacity is invalid.")
+        val fill = attributes.getOrElse("fill") { "#000000" }
+        val clipPath = when (val reference = attributes["clip-path"]) {
+            null -> null
+            else -> {
+                val id = parseLocalPaintReference(reference)
+                    ?: return unsupported("SVG clip-path must be a local url(#id) reference.")
+                clipPaths[id]
+                    ?: return unsupported("SVG clip-path references must resolve to a preceding local clipPath definition.")
+            }
+        }
+        if (fill == "none") return FontOperationResult.Success(Unit)
+        val solid = parseColor(fill)
+        val gradient = if (solid == null) {
+            val reference = parseLocalPaintReference(fill)
+                ?: return unsupported("Only #RRGGBB or preceding local gradient references are supported for SVG $shapes.")
+            gradients[reference]
+                ?: return unsupported("SVG $shapes gradient references must resolve to a preceding local definition.")
+        } else {
+            null
+        }
+        if (empty) return FontOperationResult.Success(Unit)
+        val transform = element.transform
+        if (fillOpacity != 0.0 && clipPath == null && !transform.preservesArea) return FontOperationResult.Success(Unit)
+        val path = when (val result = materialize(transform)) {
+            is FontOperationResult.Success -> result.value
+            is FontOperationResult.Failure -> return result
+            is FontOperationResult.Cancelled -> return result
+        }
+        val clip = when (val materialized = clipPath?.materialize(transform)) {
+            null -> null
+            is FontOperationResult.Success -> materialized.value
+            is FontOperationResult.Failure -> return materialized
+            is FontOperationResult.Cancelled -> return materialized
+        }
+        val target = element.glyphTargetId?.let(glyphs::get) ?: unassignedPaint
+        val failure = if (solid != null) {
+            target.appendSolidPath(
+                path = path,
+                color = solid,
+                opacity = fillOpacity,
+                clipPath = clip?.path,
+                omitPaint = !transform.preservesArea || clip?.preservesArea == false,
+                profile = profile,
+            )
+        } else {
+            target.appendGradientPath(
+                path = path,
+                clipPath = clip?.path,
+                clipPathPreservesArea = clip?.preservesArea != false,
+                definition = checkNotNull(gradient).withFillOpacity(fillOpacity),
+                rectangle = rectangle,
+                transform = transform,
+                omitPaint = fillOpacity == 0.0,
+                profile = profile,
+            )
+        }
+        return if (failure == null) FontOperationResult.Success(Unit) else failure
     }
 
     private fun registerGlyphTarget(glyphId: Int): Boolean {
@@ -2004,9 +2071,9 @@ private class SvgTransformBudget(
     }
 }
 
-private data class Point(val x: Double, val y: Double)
+internal data class Point(val x: Double, val y: Double)
 
-private sealed interface RawPathCommand {
+internal sealed interface RawPathCommand {
     data class MoveTo(val point: Point) : RawPathCommand
     data class LineTo(val point: Point) : RawPathCommand
     data class CubicTo(val control1: Point, val control2: Point, val endpoint: Point) : RawPathCommand
@@ -2127,14 +2194,28 @@ internal fun readSvgNumberList(value: String, count: Int): DoubleArray? {
     for (index in 0 until count) {
         numbers[index] = cursor.number() ?: return null
     }
-    if (cursor.hasRemaining()) return null
+    if (!cursor.isAtEnd()) return null
     return numbers
+}
+
+/** Every number of a list (at least one), the path-data grammar, separated by whitespace and/or commas, with
+ * nothing but whitespace after the last one; `null` unless the value is exactly that. */
+internal fun readSvgNumbers(value: String): DoubleArray? {
+    val cursor = SvgNumberCursor(value)
+    val numbers = ArrayList<Double>()
+    while (cursor.hasRemaining()) {
+        numbers += cursor.number() ?: return null
+    }
+    if (numbers.isEmpty() || !cursor.isAtEnd()) return null
+    return numbers.toDoubleArray()
 }
 
 private class SvgNumberCursor(
     private val source: String,
 ) {
     private var index = 0
+    /** The position right after the last number read. */
+    private var numberEnd = 0
 
     fun hasRemaining(): Boolean {
         index = source.skipSeparators(index)
@@ -2149,6 +2230,9 @@ private class SvgNumberCursor(
     fun advance() {
         index += 1
     }
+
+    /** True when nothing but SVG whitespace follows the last number read: a trailing comma is not whitespace. */
+    fun isAtEnd(): Boolean = source.skipWhitespace(numberEnd) >= source.length
 
     fun hasNumber(): Boolean {
         index = source.skipSeparators(index)
@@ -2184,6 +2268,7 @@ private class SvgNumberCursor(
                 index = exponent
             }
         }
+        numberEnd = index
         return source.substring(start, index).toDoubleOrNull()?.takeIf(Double::isFinite)
     }
 
@@ -2736,6 +2821,9 @@ private fun parseGlyphTargetId(value: String): Int? {
 
 private fun requireOpenContour(open: Boolean): Unit? = if (open) Unit else null
 
+/** The typed failure of malformed SVG data, for the files of this package that read parts of a document. */
+internal fun svgInvalid(code: String, message: String): FontOperationResult.Failure = invalid(code, message)
+
 private fun invalid(code: String, message: String): FontOperationResult.Failure =
     FontOperationResult.Failure(FontError.FontDataFailure(code, message, FontDiagnosticLocation.Table("SVG ")))
 
@@ -2755,6 +2843,8 @@ private val SVG_ATTRIBUTES: Set<String> = setOf("xmlns", "xmlns:xlink", "version
 private val GROUP_ATTRIBUTES: Set<String> = setOf("transform", "id")
 private val PATH_ATTRIBUTES: Set<String> = setOf("d", "fill", "fill-opacity", "clip-path")
 private val RECT_ATTRIBUTES: Set<String> = setOf("x", "y", "width", "height", "fill", "fill-opacity", "clip-path")
+private val POLYGON_ATTRIBUTES: Set<String> = setOf("points", "fill", "fill-opacity", "clip-path")
+private val LINE_ATTRIBUTES: Set<String> = setOf("x1", "y1", "x2", "y2", "fill", "fill-opacity", "clip-path")
 private val CLIP_PATH_ATTRIBUTES: Set<String> = setOf("id", "clipPathUnits", "transform")
 private val CLIP_PATH_CHILD_PATH_ATTRIBUTES: Set<String> = setOf("d", "transform")
 private val CLIP_PATH_CHILD_RECT_ATTRIBUTES: Set<String> = setOf("x", "y", "width", "height", "transform")
