@@ -83,7 +83,8 @@ public class SvgOpenTypeData internal constructor(
  * composition must retain the exact determinant
  * orientation of its decoded `Double` factors in the stored result; numeric rank loss or
  * orientation inversion is rejected as invalid data. Paths may use `M`, `L`, `H`, `V`, `C`, `S`,
- * and `Z` commands (and their relative forms).
+ * `Q`, `T`, `A`, and `Z` commands (and their relative forms). A quadratic becomes an exact cubic; an
+ * elliptical arc a sequence of at most four cubic segments of at most a quarter turn each.
  * Shapes accept solid `#RRGGBB` or `fill="none"`. Their optional `fill-opacity` is a finite
  * unitless number or percentage, clamped to `0.0..1.0`. A translucent solid normalizes to an
  * unbounded solid under the shape's path clip, while a gradient multiplies each immutable,
@@ -1334,6 +1335,7 @@ private class SvgDocumentParser(
         var contourStart = Point(0.0, 0.0)
         var contourOpen = false
         var previousCubicControl2: Point? = null
+        var previousQuadraticControl: Point? = null
         while (cursor.hasRemaining()) {
             val next = cursor.peek()
             if (next != null && next.isLetter()) {
@@ -1357,6 +1359,7 @@ private class SvgDocumentParser(
                         }
                         current = point
                         previousCubicControl2 = null
+                        previousQuadraticControl = null
                         count += 1
                     }
                     if (count == 0) return invalid("font.svg.path-number", "SVG move command requires coordinates.")
@@ -1371,6 +1374,7 @@ private class SvgDocumentParser(
                         commands += RawPathCommand.LineTo(point)
                         current = point
                         previousCubicControl2 = null
+                        previousQuadraticControl = null
                         count += 1
                     }
                     if (count == 0) return invalid("font.svg.path-number", "SVG line command requires coordinates.")
@@ -1384,6 +1388,7 @@ private class SvgDocumentParser(
                         current = Point(if (relative) current.x + value else value, current.y)
                         commands += RawPathCommand.LineTo(current)
                         previousCubicControl2 = null
+                        previousQuadraticControl = null
                         count += 1
                     }
                     if (count == 0) return invalid("font.svg.path-number", "SVG horizontal line requires coordinates.")
@@ -1397,6 +1402,7 @@ private class SvgDocumentParser(
                         current = Point(current.x, if (relative) current.y + value else value)
                         commands += RawPathCommand.LineTo(current)
                         previousCubicControl2 = null
+                        previousQuadraticControl = null
                         count += 1
                     }
                     if (count == 0) return invalid("font.svg.path-number", "SVG vertical line requires coordinates.")
@@ -1412,6 +1418,7 @@ private class SvgDocumentParser(
                         commands += RawPathCommand.CubicTo(control1, control2, endpoint)
                         current = endpoint
                         previousCubicControl2 = control2
+                        previousQuadraticControl = null
                         count += 1
                     }
                     if (count == 0) return invalid("font.svg.path-number", "SVG cubic curve requires coordinates.")
@@ -1431,9 +1438,68 @@ private class SvgDocumentParser(
                         commands += RawPathCommand.CubicTo(control1, control2, endpoint)
                         current = endpoint
                         previousCubicControl2 = control2
+                        previousQuadraticControl = null
                         count += 1
                     }
                     if (count == 0) return invalid("font.svg.path-number", "SVG smooth cubic curve requires coordinates.")
+                }
+
+                'q' -> {
+                    var count = 0
+                    while (cursor.hasNumber()) {
+                        requireOpenContour(contourOpen) ?: return invalid("font.svg.path-order", "SVG quadratic curve requires a move command.")
+                        val control = cursor.point(relative, current)
+                            ?: return invalid("font.svg.path-number", "SVG quadratic curve is invalid.")
+                        val endpoint = cursor.point(relative, current)
+                            ?: return invalid("font.svg.path-number", "SVG quadratic curve is invalid.")
+                        commands += quadraticToCubic(current, control, endpoint)
+                        current = endpoint
+                        previousQuadraticControl = control
+                        previousCubicControl2 = null
+                        count += 1
+                    }
+                    if (count == 0) return invalid("font.svg.path-number", "SVG quadratic curve requires coordinates.")
+                }
+
+                't' -> {
+                    var count = 0
+                    while (cursor.hasNumber()) {
+                        requireOpenContour(contourOpen) ?: return invalid("font.svg.path-order", "SVG smooth quadratic curve requires a move command.")
+                        val endpoint = cursor.point(relative, current)
+                            ?: return invalid("font.svg.path-number", "SVG smooth quadratic curve is invalid.")
+                        val control = previousQuadraticControl?.let { previous ->
+                            Point(2.0 * current.x - previous.x, 2.0 * current.y - previous.y)
+                        } ?: current
+                        commands += quadraticToCubic(current, control, endpoint)
+                        current = endpoint
+                        previousQuadraticControl = control
+                        previousCubicControl2 = null
+                        count += 1
+                    }
+                    if (count == 0) return invalid("font.svg.path-number", "SVG smooth quadratic curve requires coordinates.")
+                }
+
+                'a' -> {
+                    var count = 0
+                    while (cursor.hasNumber()) {
+                        requireOpenContour(contourOpen) ?: return invalid("font.svg.path-order", "SVG arc requires a move command.")
+                        val radiusX = cursor.number() ?: return invalid("font.svg.path-number", "SVG arc radius rx is invalid.")
+                        val radiusY = cursor.number() ?: return invalid("font.svg.path-number", "SVG arc radius ry is invalid.")
+                        val rotation = cursor.number() ?: return invalid("font.svg.path-number", "SVG arc rotation is invalid.")
+                        val largeArc = cursor.flag() ?: return invalid("font.svg.path-number", "SVG arc large-arc flag must be 0 or 1.")
+                        val sweep = cursor.flag() ?: return invalid("font.svg.path-number", "SVG arc sweep flag must be 0 or 1.")
+                        val endpoint = cursor.point(relative, current) ?: return invalid("font.svg.path-number", "SVG arc endpoint is invalid.")
+                        when (val result = svgArcToCubics(current.x, current.y, radiusX, radiusY, rotation, largeArc, sweep, endpoint.x, endpoint.y)) {
+                            is FontOperationResult.Success -> commands += result.value
+                            is FontOperationResult.Failure -> return result
+                            is FontOperationResult.Cancelled -> return result
+                        }
+                        current = endpoint
+                        previousCubicControl2 = null
+                        previousQuadraticControl = null
+                        count += 1
+                    }
+                    if (count == 0) return invalid("font.svg.path-number", "SVG arc requires coordinates.")
                 }
 
                 'z' -> {
@@ -1442,6 +1508,7 @@ private class SvgDocumentParser(
                     current = contourStart
                     contourOpen = false
                     previousCubicControl2 = null
+                    previousQuadraticControl = null
                     activeCommand = null
                 }
 
@@ -2301,6 +2368,22 @@ private class SvgNumberCursor(
         }
         numberEnd = index
         return source.substring(start, index).toDoubleOrNull()?.takeIf(Double::isFinite)
+    }
+
+    /** Reads an arc flag: one character, `0` or `1`, that may touch the number after it. */
+    fun flag(): Boolean? {
+        index = source.skipSeparators(index)
+        return when (source.getOrNull(index)) {
+            '0' -> {
+                index += 1
+                false
+            }
+            '1' -> {
+                index += 1
+                true
+            }
+            else -> null
+        }
     }
 
     fun point(relative: Boolean, origin: Point): Point? {

@@ -30,6 +30,19 @@ internal fun svgPointsPath(
 private const val CUBIC_ARC: Double = 0.5522847498307936
 
 /**
+ * The cubic that draws the quadratic Bezier from [start] through [control] to [end]: an exact change of basis,
+ * with each control at two thirds of the way from its end towards the quadratic control.
+ */
+internal fun quadraticToCubic(
+    start: Point,
+    control: Point,
+    end: Point,
+): RawPathCommand.CubicTo {
+    fun towards(from: Point, to: Point) = Point(from.x + (to.x - from.x) * 2.0 / 3.0, from.y + (to.y - from.y) * 2.0 / 3.0)
+    return RawPathCommand.CubicTo(towards(start, control), towards(end, control), end)
+}
+
+/**
  * The path of a `circle` or an `ellipse` of radii [rx] and [ry] centred on (`cx`, `cy`): four cubic arcs, one per
  * quadrant, clockwise in document coordinates, from the rightmost point back to it. The radii must be non-negative.
  */

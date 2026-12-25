@@ -11,9 +11,16 @@ import org.graphiks.kalligraphie.api.GlyphPaintNodeKind
 import org.graphiks.kalligraphie.api.GlyphPaintOrigin
 import org.graphiks.kalligraphie.api.GlyphPaintPathCommand
 import org.graphiks.kalligraphie.api.GlyphPaintTransformKind
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.abs
+import kotlin.math.sin
+import kotlin.math.tan
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 /** What the SVG-in-OpenType reader places and draws: the root of a document, its viewport, its shapes and paths. */
 class SvgOpenTypeGeometryTest {
@@ -330,5 +337,137 @@ class SvgOpenTypeGeometryTest {
                 element,
             )
         }
+    }
+
+    private fun pathCommands(d: String): List<GlyphPaintPathCommand> = assertIs<GlyphPaintNode.Path>(
+        placed("""<svg id="glyph1" xmlns="http://www.w3.org/2000/svg"><path d="$d" fill="#00008b"/></svg>""").nodes[0],
+    ).path.commands
+
+    private fun cubic(c1x: Double, c1y: Double, c2x: Double, c2y: Double, x: Double, y: Double) =
+        GlyphPaintPathCommand.CubicTo(c1x, c1y, c2x, c2y, x, y)
+
+    @Test
+    fun mapsQuadraticControlsToCubicSegments() {
+        assertEquals(
+            listOf(
+                GlyphPaintPathCommand.MoveTo(0.0, 0.0), cubic(20.0, 0.0, 40.0, 20.0, 60.0, 60.0),
+                cubic(80.0, 100.0, 100.0, 80.0, 120.0, 0.0), GlyphPaintPathCommand.Close,
+            ),
+            pathCommands("M0 0 Q30 0 60 60 T120 0 Z"),
+        )
+        assertEquals(
+            listOf(GlyphPaintPathCommand.MoveTo(0.0, 0.0), cubic(20.0, 0.0, 40.0, 20.0, 60.0, 60.0), GlyphPaintPathCommand.Close),
+            pathCommands("m0 0 q30 0 60 60 z"),
+        )
+    }
+
+    @Test
+    fun smoothQuadraticAfterANonQuadraticCommandUsesTheCurrentPoint() {
+        // After L, the control of T is the current point (3, 3): c1 = p0, c2 = p2 + 2/3 (control - p2).
+        val commands = pathCommands("M0 0 L3 3 T9 9 Z")
+
+        assertEquals(GlyphPaintPathCommand.LineTo(3.0, 3.0), commands[1])
+        val cubique = assertIs<GlyphPaintPathCommand.CubicTo>(commands[2])
+        assertEquals(3.0, cubique.control1X, 1e-9)
+        assertEquals(3.0, cubique.control1Y, 1e-9)
+        assertEquals(5.0, cubique.control2X, 1e-9)
+        assertEquals(5.0, cubique.control2Y, 1e-9)
+        assertEquals(9.0, cubique.endX, 0.0)
+        assertEquals(9.0, cubique.endY, 0.0)
+    }
+
+    @Test
+    fun parsesArcFlagsGluedToTheNextNumberAndDrawsZeroRadiusArcsAsLines() {
+        val arc = pathCommands("M0 0 A50 50 0 01100 0 Z")
+
+        assertEquals(GlyphPaintPathCommand.MoveTo(0.0, 0.0), arc[0])
+        assertEquals(4, arc.size) // a half-circle: MoveTo, two cubics, Close
+        val premier = assertIs<GlyphPaintPathCommand.CubicTo>(arc[1])
+        val second = assertIs<GlyphPaintPathCommand.CubicTo>(arc[2])
+        val k = 50.0 * 4.0 / 3.0 * tan(PI / 8)
+        assertEquals(50.0, premier.endX, 1e-9)
+        assertEquals(-50.0, premier.endY, 1e-9) // sweep 1 turns clockwise on screen: over the top
+        assertEquals(0.0, premier.control1X, 1e-9)
+        assertEquals(-k, premier.control1Y, 1e-9)
+        assertEquals(100.0, second.endX, 1e-9)
+        assertEquals(0.0, second.endY, 1e-9)
+        assertEquals(
+            listOf(GlyphPaintPathCommand.MoveTo(0.0, 0.0), GlyphPaintPathCommand.LineTo(10.0, 10.0), GlyphPaintPathCommand.Close),
+            pathCommands("M0 0 A0 0 0 0 1 10 10 Z"),
+        )
+        assertEquals(4, pathCommands("M0 0 A1 1 0 0 1 10 0 Z").size) // impossible radii are scaled up: a half-circle, two cubics
+        assertEquals(2, pathCommands("M4 5 A9 9 0 1 1 4 5 Z").size) // endpoints coincide: nothing
+    }
+
+    private data class Point2(val x: Double, val y: Double)
+
+    /** The point at [t] of the cubic from [start] through the controls of [c] to its end. */
+    private fun cubicPoint(start: Point2, c: GlyphPaintPathCommand.CubicTo, t: Double): Point2 {
+        val u = 1.0 - t
+        return Point2(
+            u * u * u * start.x + 3.0 * u * u * t * c.control1X + 3.0 * u * t * t * c.control2X + t * t * t * c.endX,
+            u * u * u * start.y + 3.0 * u * u * t * c.control1Y + 3.0 * u * t * t * c.control2Y + t * t * t * c.endY,
+        )
+    }
+
+    @Test
+    fun arcSegmentsLieOnTheirEllipseAndFollowTheirSweep() {
+        // Points of a rotated ellipse (30 x 20, 15 degrees) centred on (50, 40): the test knows the centre.
+        val phi = 15.0 * PI / 180.0
+        fun point(theta: Double) = Point2(
+            50.0 + 30.0 * cos(theta) * cos(phi) - 20.0 * sin(theta) * sin(phi),
+            40.0 + 30.0 * cos(theta) * sin(phi) + 20.0 * sin(theta) * cos(phi),
+        )
+        fun arc(a: Point2, b: Point2, large: Int, sweep: Int): List<GlyphPaintPathCommand.CubicTo> =
+            pathCommands("M${a.x} ${a.y} A30 20 15 $large $sweep ${b.x} ${b.y} Z").filterIsInstance<GlyphPaintPathCommand.CubicTo>()
+        fun scaledRadius(p: Point2, centre: Point2): Double {
+            val dx = p.x - centre.x
+            val dy = p.y - centre.y
+            val u = dx * cos(phi) + dy * sin(phi)
+            val v = -dx * sin(phi) + dy * cos(phi)
+            return u * u / 900.0 + v * v / 400.0
+        }
+
+        // Two diametrically opposite points: two segments; the sweep decides the half that is drawn. Their centre
+        // is the midpoint, but the conversion of the implementation notes reaches it through the square root of a
+        // number that is zero: its rounding, about 1e-8 of the radii, is what the formula can do.
+        for (large in listOf(0, 1)) {
+            val a = point(PI / 6.0)
+            val b = point(7.0 * PI / 6.0)
+            val sensPositif = arc(a, b, large, 1)
+            assertEquals(2, sensPositif.size, "large $large, sweep 1")
+            assertEquals(point(2.0 * PI / 3.0).x, sensPositif[0].endX, 1e-6, "large $large, sweep 1")
+            assertEquals(point(2.0 * PI / 3.0).y, sensPositif[0].endY, 1e-6, "large $large, sweep 1")
+            val sensNegatif = arc(a, b, large, 0)
+            assertEquals(2, sensNegatif.size, "large $large, sweep 0")
+            assertEquals(point(-PI / 3.0).x, sensNegatif[0].endX, 1e-6, "large $large, sweep 0")
+            assertEquals(point(-PI / 3.0).y, sensNegatif[0].endY, 1e-6, "large $large, sweep 0")
+        }
+
+        // Two other points share two ellipses of these radii and rotation: this one, and the one whose centre is
+        // symmetric of (50, 40) about the middle of their chord. (large 0, sweep 1) and (large 1, sweep 0) follow
+        // the first; the two others follow the second.
+        val a = point(PI / 6.0)
+        val b = point(100.0 * PI / 180.0)
+        val reflechi = Point2(a.x + b.x - 50.0, a.y + b.y - 40.0)
+        val ellipses = mapOf(0 to 1 to Point2(50.0, 40.0), 1 to 0 to Point2(50.0, 40.0), 0 to 0 to reflechi, 1 to 1 to reflechi)
+        assertTrue(hypot(reflechi.x - 50.0, reflechi.y - 40.0) > 1.0, "the chord is not a diameter: the two ellipses differ")
+        for ((large, sweep) in listOf(0 to 1, 1 to 0, 0 to 0, 1 to 1)) {
+            val centre = ellipses.getValue(large to sweep)
+            val cubiques = arc(a, b, large, sweep)
+            assertTrue(cubiques.size in 1..4, "large $large, sweep $sweep : ${cubiques.size} segments")
+            var depart = a
+            for (cubique in cubiques) {
+                // Every end lies on the ellipse; the middle of each segment too, up to the cubic approximation of
+                // an arc of at most a quarter turn (2.7e-4 of the radius).
+                assertEquals(1.0, scaledRadius(Point2(cubique.endX, cubique.endY), centre), 1e-9, "large $large, sweep $sweep")
+                assertEquals(1.0, scaledRadius(cubicPoint(depart, cubique, 0.5), centre), 1e-3, "large $large, sweep $sweep, middle")
+                depart = Point2(cubique.endX, cubique.endY)
+            }
+            assertEquals(b.x, cubiques.last().endX, 0.0, "large $large, sweep $sweep: the arc ends where it is told")
+            assertEquals(b.y, cubiques.last().endY, 0.0, "large $large, sweep $sweep: the arc ends where it is told")
+        }
+        assertEquals(1, arc(a, b, 0, 1).size, "a small arc is one segment")
+        assertEquals(4, arc(a, b, 1, 0).size, "the large way around is four segments")
     }
 }
