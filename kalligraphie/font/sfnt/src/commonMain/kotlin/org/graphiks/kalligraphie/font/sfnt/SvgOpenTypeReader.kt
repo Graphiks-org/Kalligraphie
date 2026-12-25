@@ -99,7 +99,14 @@ public class SvgOpenTypeData internal constructor(
  * orientation inversion is rejected as invalid data. Paths may use `M`, `L`, `H`, `V`, `C`, `S`,
  * `Q`, `T`, `A`, and `Z` commands (and their relative forms). A quadratic becomes an exact cubic; an
  * elliptical arc a sequence of at most four cubic segments of at most a quarter turn each.
- * Shapes accept solid `#RRGGBB` or `fill="none"`. Their optional `fill-opacity` is a finite
+ * A `fill` and a `stop-color` are a color of the subset — `#RRGGBB`, `#RGB`, a keyword of SVG 1.1 or `rgb()` —
+ * `currentColor`, the `foreground` the caller passes (black by default), or `var(--color<N>, fallback)`, entry
+ * `N` of the `palette` the caller passes (overrides applied) or a color of the first forms: colors are resolved
+ * here, as a COLR v1 solid's, and the graph keeps concrete colors, alpha included. `rgba()` and an eight-digit
+ * hex are unsupported. An identified `g`, shape or `use` may stand in `defs`, painted only through a glyph
+ * target or a `use`; each `use` is one unit of the authored transform budget, and the transforms of a replayed
+ * element were charged once, at its definition. `title`, `desc` and `metadata` are skipped without being read.
+ * Shapes accept a color or `fill="none"`. Their optional `fill-opacity` is a finite
  * unitless number or percentage, clamped to `0.0..1.0`. A translucent solid normalizes to an
  * unbounded solid under the shape's path clip, while a gradient multiplies each immutable,
  * per-reference color-stop opacity by the shape opacity. A painted shape may reference one
@@ -115,7 +122,9 @@ public class SvgOpenTypeData internal constructor(
  *
  * Malformed data fails as a typed invalid-data error at the `SVG ` table; the placement and shape data of this
  * subset report `font.svg.invalid-units-per-em`, `font.svg.invalid-view-box`,
- * `font.svg.invalid-preserve-aspect-ratio`, `font.svg.invalid-viewport` and `font.svg.invalid-shape`.
+ * `font.svg.invalid-preserve-aspect-ratio`, `font.svg.invalid-viewport` and `font.svg.invalid-shape`; colors
+ * report `font.svg.invalid-color` and `font.svg.unavailable-color`, identifiers `font.svg.invalid-id` and
+ * `font.svg.duplicate-id`, references `font.svg.invalid-use` and `font.svg.circular-use`.
  * Scripts, network or external references, entities, animation, XML declarations, strokes,
  * masks, other SVG clipping forms, and every unlisted element or attribute are rejected before
  * any [SvgOpenTypeData] is returned.
