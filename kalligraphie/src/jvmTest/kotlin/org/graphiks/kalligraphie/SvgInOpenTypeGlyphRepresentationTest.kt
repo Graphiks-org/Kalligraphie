@@ -536,6 +536,53 @@ class SvgInOpenTypeGlyphRepresentationTest {
     }
 
     @Test
+    fun theMixedRouteHandsItsPaletteAndForegroundToTheSvgGlyphsItReads() {
+        val ns = """xmlns="http://www.w3.org/2000/svg""""
+        val font = sfntWithAdditionalTable(
+            source = sfntWithAdditionalTable(
+                source = sfntWithReplacedTable(
+                    fixtureBytes(),
+                    "SVG ",
+                    svgTableOf(
+                        listOf(
+                            0 to """<svg $ns><g id="glyph0"><rect width="3" height="4" fill="var(--color0, darkblue)"/></g></svg>""",
+                            1 to """<svg $ns id="glyph1"><rect width="3" height="4" fill="currentColor"/></svg>""",
+                        ),
+                    ),
+                ),
+                tag = "COLR",
+                bytes = minimalColrV1Table(),
+            ),
+            tag = "CPAL",
+            bytes = minimalCpalTable(),
+        )
+        // An override on entry 0 and a foreground that no default would give: each must reach the document.
+        val variant = FontRenderVariantSnapshot(
+            foregroundColor = GlyphColor(0, 255, 0),
+            cpalPaletteOverrides = listOf(CpalPaletteOverride(0, GlyphColor(9, 9, 9))),
+        )
+        val catalog = success(Kalligraphie.embedded(font, FontSourceProvenance("Twemoji fixture with COLR v1, CPAL and SVG tables")))
+        val requirements = FontAccessRequirementsSnapshot.renderable(listOf(placementProfile()))
+        val face = success(catalog.resolveFace(catalog.faces.single().id, requirements))
+        val instance = success(face.instantiate(FontInstanceDescriptor(LayoutUnit(16f))))
+        val resolver = success(catalog.openAssetResolver())
+        try {
+            val asset = success(instance.acquireRenderAsset(resolver, variant, requirements))
+            try {
+                fun painted(glyph: Int): GlyphColor =
+                    assertIs<GlyphPaintNode.Path>(assertIs<GlyphRepresentation.Paint>(success(asset.resolveGlyph(FontGlyphRequest(GlyphId(glyph))))).paint.nodes[0]).color
+
+                assertEquals(GlyphColor(9, 9, 9), painted(0))
+                assertEquals(GlyphColor(0, 255, 0), painted(1))
+            } finally {
+                asset.close()
+            }
+        } finally {
+            resolver.close()
+        }
+    }
+
+    @Test
     fun rectangularClipChildDefaultsItsOmittedOriginToZero() {
         val document = """
             <svg xmlns="http://www.w3.org/2000/svg" id="glyph1">
