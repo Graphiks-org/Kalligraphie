@@ -191,7 +191,7 @@ class SvgOpenTypeReaderTest {
                 ),
                 glyphCount = 2,
                 profile = profile(),
-            unitsPerEm = 1000,
+                unitsPerEm = 1000,
             ),
         ).value
 

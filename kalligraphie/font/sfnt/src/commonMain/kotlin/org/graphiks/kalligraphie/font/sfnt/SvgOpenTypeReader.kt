@@ -836,6 +836,10 @@ private class SvgDocumentParser(
                         is FontOperationResult.Failure -> return result
                         is FontOperationResult.Cancelled -> return result
                     }
+                    // This branch keeps its own painting tail instead of paintShape: the path is read and validated
+                    // before the paint under a singular transform is omitted, which
+                    // singularGroupMatrixValidatesThenOmitsPathPaint pins. Like the other shapes, it paints under
+                    // the effective transform.
                     val fillOpacity = parseSvgFraction(attributes.getOrElse("fill-opacity") { "1" })
                         ?.coerceIn(0.0, 1.0)
                         ?: return invalid("font.svg.invalid-fill-opacity", "SVG fill opacity is invalid.")
@@ -944,7 +948,7 @@ private class SvgDocumentParser(
                     val commands = when (val result = svgPointsPath(points, if (name == "polygon") 3 else 2)) {
                         is FontOperationResult.Success -> result.value
                         is FontOperationResult.Failure -> return result
-                        is FontOperationResult.Cancelled -> continue
+                        is FontOperationResult.Cancelled -> return result
                     }
                     val effective = when (val result = shapeTransform(attributes, stack.last())) {
                         is FontOperationResult.Success -> result.value
@@ -1093,15 +1097,8 @@ private class SvgDocumentParser(
             parseSvgRootLength(attributes.getValue("height"), "height").get { height = it }?.let { failure -> return failure }
             viewport = SvgViewport(width, height)
         }
-        val viewBox: SvgViewBox? = if ("viewBox" in attributes) {
-            when (val result = parseSvgViewBox(attributes.getValue("viewBox"))) {
-                is FontOperationResult.Success -> result.value
-                is FontOperationResult.Failure -> return result
-                is FontOperationResult.Cancelled -> null
-            }
-        } else {
-            null
-        }
+        var viewBox: SvgViewBox? = null
+        if ("viewBox" in attributes) parseSvgViewBox(attributes.getValue("viewBox")).get { viewBox = it }?.let { failure -> return failure }
         val placementResult = if (viewBox == null) svgRootScale(viewport, unitsPerEm) else svgRootPlacement(viewBox, unitsPerEm, aspect, viewport)
         return placementResult.get { placed ->
             placement = AffineTransform.matrix(placed.scaleX, 0.0, 0.0, placed.scaleY, placed.dx, placed.dy)
@@ -1713,7 +1710,7 @@ private class SvgGlyphPaintBuilder {
         profile: PaintGraphProfile,
     ): FontOperationResult.Failure? {
         if (rectangle == null && definition.coordinateSpace != SvgGradientCoordinateSpace.USER_SPACE_ON_USE) {
-            return unsupported("SVG object-bounding-box gradients are not supported for paths.")
+            return unsupported("SVG object-bounding-box gradients are supported by rectangles only.")
         }
         if (definition.colorStops.isEmpty()) return null
         pathLimitFailure(path, profile)?.let { return it }
