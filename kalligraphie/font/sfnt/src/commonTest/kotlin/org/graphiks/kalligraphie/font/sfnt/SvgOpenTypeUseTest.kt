@@ -109,7 +109,7 @@ class SvgOpenTypeUseTest {
                 svgFailure(read("""<svg $xlink id="glyph1"><g id="stem"><rect width="3" height="4" fill="#00008b"/></g><rect id="stem" width="3" height="4" fill="#00008b"/></svg>""")),
             ).code,
         )
-        // An identifier a paint reference could not name is invalid data; so is one already taken by a gradient.
+        // An identifier a paint reference could not name is invalid data.
         for (id in listOf("a b", "", "1x", "a:b")) {
             val document = """<svg $xlink id="glyph1"><g id="$id"><rect width="3" height="4" fill="#00008b"/></g></svg>"""
             assertEquals("font.svg.invalid-id", assertIs<FontError.FontDataFailure>(svgFailure(read(document)), id).code, id)
@@ -293,6 +293,36 @@ class SvgOpenTypeUseTest {
         }
     }
     @Test
+    fun anUnclosedDocumentLevelElementIsTruncatedMarkupNeverAHang() {
+        // A document cut inside the element, an unclosed element with anything after the last tag, an unclosed one
+        // after a shape: each is truncated markup, answered as typed invalid data.
+        for (document in listOf(
+            """<svg $xlink id="glyph1"><desc>truncated""",
+            """<svg $xlink id="glyph1"><title>never closed</svg>${'\n'}""",
+            """<svg $xlink id="glyph1"><rect width="3" height="4" fill="#102030"/><metadata> """,
+        )) {
+            assertEquals("font.svg.truncated-xml", assertIs<FontError.FontDataFailure>(svgFailure(read(document)), document).code, document)
+        }
+    }
+
+    @Test
+    fun aUsePaysTheBytesItReplaysToTheDecodedByteLimit() {
+        // A target an expansion reads again costs what it weighs, not one unit: a document cannot buy a multiple
+        // of its size of work with small uses.
+        val rects = (1..8).joinToString("") { """<rect x="$it" width="1" height="4" fill="#00008b"/>""" }
+        val document =
+            """<svg $xlink id="glyph1"><defs><g id="big">$rects</g><use id="u1" href="#big"/><use id="u2" href="#big"/><use id="u3" href="#big"/></defs><rect width="3" height="4" fill="#102030"/></svg>"""
+        val target = document.indexOf("</g>", document.indexOf("<g id=\"big\">")) + 4 - document.indexOf("<g id=\"big\">")
+        val threeReplays = 3 * target
+
+        assertEquals(1, paths(document, svgTestProfile(maxSvgTotalDecodedBytes = threeReplays)).size)
+        assertEquals(
+            "SVG use replay-byte limit exceeded.",
+            assertIs<FontError.ResourceLimitExceeded>(svgFailure(read(document, svgTestProfile(maxSvgTotalDecodedBytes = threeReplays - 1)))).message,
+        )
+    }
+
+    @Test
     fun useExpansionsNestAtMostSixtyFourDeepWhateverTheProfileAllows() {
         // Each group replays the previous one: a chain of uses nested one inside the other.
         fun chain(levels: Int): String {
@@ -302,10 +332,11 @@ class SvgOpenTypeUseTest {
             }
             return """<svg $xlink id="glyph1"><defs>$definitions</defs><use href="#a$levels"/></svg>"""
         }
-        // A use written in a definition is replayed there too: 64 levels cost the sum of the first 64 integers.
-        val permissive = svgTestProfile(maxDepth = 500, maxSvgTransformOperations = 5_000)
+        // A use written in a definition is replayed there too: 64 levels cost the sum of the first 64 integers,
+        // and about a hundred thousand bytes read again.
+        val permissive = svgTestProfile(maxDepth = 500, maxSvgTransformOperations = 5_000, maxSvgTotalDecodedBytes = 400_000)
 
         assertEquals(1, paths(chain(63), permissive).size)
-        assertIs<FontError.ResourceLimitExceeded>(svgFailure(read(chain(64), permissive)))
+        assertEquals("SVG use-nesting limit exceeded.", assertIs<FontError.ResourceLimitExceeded>(svgFailure(read(chain(64), permissive))).message)
     }
 }

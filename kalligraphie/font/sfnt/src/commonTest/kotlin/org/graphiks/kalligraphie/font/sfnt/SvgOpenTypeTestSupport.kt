@@ -90,6 +90,7 @@ internal fun svgTestProfile(
     maxSvgTransformOperations: Int = 16,
     maxPoints: Int = 256,
     maxContours: Int = 32,
+    maxSvgTotalDecodedBytes: Int = 4_096,
 ): PaintGraphProfile = PaintGraphProfile(
     schemaVersion = schemaVersion,
     acceptedNodeKinds = nodeKinds,
@@ -102,6 +103,7 @@ internal fun svgTestProfile(
         maxPaths = maxPaths,
         maxSvgDocuments = 1,
         maxSvgTransformOperations = maxSvgTransformOperations,
+        maxSvgTotalDecodedBytes = maxSvgTotalDecodedBytes,
         maxTransforms = maxTransforms,
     ),
     outlineProfile = OutlineProfile(

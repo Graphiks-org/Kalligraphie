@@ -92,12 +92,31 @@ class SvgOpenTypeColorTest {
             "font.svg.invalid-color" to "var(--color0",
             "font.svg.invalid-color" to "var()",
             "font.svg.invalid-color" to "var(--color0,)",
-            "font.svg.invalid-color" to "var(--color0, currentColor)",
         )) {
             assertEquals(code, assertIs<FontError.FontDataFailure>(svgFailure(read(value))).code, value)
         }
         // An entry the palette does not have, with no fallback, is unavailable whatever the palette holds.
         assertEquals("font.svg.unavailable-color", assertIs<FontError.FontDataFailure>(svgFailure(read("var(--color1)", palette = listOf(GlyphColor(1, 1, 1))))).code)
+    }
+
+    @Test
+    fun currentColorIsAValidFallbackOfAVariable() {
+        fun painted(fill: String, palette: List<GlyphColor> = emptyList(), foreground: GlyphColor = GlyphColor(0, 0, 0)): GlyphColor =
+            assertIs<GlyphPaintNode.Path>(
+                assertIs<SvgGlyphPaint.Paint>(
+                    svgSuccess(
+                        SvgOpenTypeReader.read(svgTestTable(document(fill)), glyphCount = 2, profile = svgTestProfile(), unitsPerEm = 1000, palette = palette, foreground = foreground),
+                    ).glyphPaint(GlyphId(1)),
+                ).paint.nodes[0],
+            ).color
+        fun read(fill: String) = SvgOpenTypeReader.read(svgTestTable(document(fill)), glyphCount = 2, profile = svgTestProfile(), unitsPerEm = 1000)
+
+        // The fallback of a variable is a color value: currentColor is one, and names the foreground.
+        assertEquals(GlyphColor(0, 255, 0), painted("var(--color0, currentColor)", foreground = GlyphColor(0, 255, 0)))
+        assertEquals(GlyphColor(0, 255, 0), painted("VAR(--color0, CurrentColor )", foreground = GlyphColor(0, 255, 0)))
+        assertEquals(GlyphColor(0x80, 0, 0x80), painted("var(--color0, currentColor)", palette = listOf(GlyphColor(0x80, 0, 0x80)), foreground = GlyphColor(0, 255, 0)))
+        // A variable inside the fallback stays malformed.
+        assertEquals("font.svg.invalid-color", assertIs<FontError.FontDataFailure>(svgFailure(read("var(--color0, var(--color1, red))"))).code)
     }
 
     @Test

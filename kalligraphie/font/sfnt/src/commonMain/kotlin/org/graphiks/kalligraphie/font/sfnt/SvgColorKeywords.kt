@@ -244,7 +244,7 @@ internal class SvgColorSource(val palette: List<GlyphColor>, val foreground: Gly
 /**
  * Reads the color of a `fill` or of a `stop-color`: a color literal, `currentColor` (ASCII case-insensitive: the
  * foreground), or `var(--color<N>, fallback)` — entry `N` of the palette, unchanged, when the palette has it;
- * otherwise the fallback, which is a color literal. The result holds `null` when [value] is not a color: the
+ * otherwise the fallback, which is a color literal or `currentColor`. The result holds `null` when [value] is not a color: the
  * caller then reads a paint reference. A variable that names an entry the palette does not have, and gives no
  * fallback, fails as `font.svg.unavailable-color`; a malformed variable fails as `font.svg.invalid-color`.
  */
@@ -264,7 +264,9 @@ internal fun parseSvgPaintColor(value: String, colors: SvgColorSource): FontOper
     }
     // The fallback is a color literal only: a nested variable, a function the subset does not read, anything
     // else makes the variable malformed.
-    val fallback = parseSvgColorLiteral(body.substring(comma + 1).trimSvgWhitespace())
+    val fallbackText = body.substring(comma + 1).trimSvgWhitespace()
+    val fallback = parseSvgColorLiteral(fallbackText)
+        ?: fallbackText.takeIf { it.asciiLowercase() == "currentcolor" }?.let { colors.foreground }
         ?: return svgInvalid("font.svg.invalid-color", "SVG color variable gives no valid fallback color.")
     return FontOperationResult.Success(paletteColor ?: fallback)
 }
