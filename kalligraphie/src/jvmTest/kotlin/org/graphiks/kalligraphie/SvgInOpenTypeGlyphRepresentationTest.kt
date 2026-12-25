@@ -5040,6 +5040,19 @@ class SvgInOpenTypeGlyphRepresentationTest {
         }
     }
 
+    @Test
+    fun acceptsTheRootDeclarationOfTheSpecificationThroughTheFacade() {
+        val document = """
+            <svg id="glyph1" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+              <path d="M0 0L1 0L0 1Z" fill="#102030"/>
+            </svg>
+        """.trimIndent()
+
+        val representation = resolveSvgDocument(document, listOf(paintProfile())).representation
+
+        assertEquals(GlyphPaintOrigin.SVG, assertIs<GlyphRepresentation.Paint>(representation).paint.origin)
+    }
+
     private fun paintProfile(
         maxSourceBytes: Int = 16 * 1024,
         maxPaintVisits: Int = 4,

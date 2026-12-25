@@ -380,10 +380,18 @@ private class SvgDocumentParser(
                 ?: return invalid("font.svg.invalid-attribute", "SVG attributes must be quoted and unique.")
             when (name) {
                 "svg" -> {
-                    if (rootSeen || stack.isNotEmpty() || selfClosing || attributes.keys.any { key -> key !in SVG_ATTRIBUTES }) {
+                    if (rootSeen || stack.isNotEmpty() || selfClosing) {
                         return unsupported("Only one non-empty root svg element with declared attributes is supported.")
                     }
+                    if (attributes.keys.any { key -> key !in SVG_ATTRIBUTES }) {
+                        return unsupported("SVG root attributes other than xmlns, xmlns:xlink, version and id are not supported.")
+                    }
                     if (attributes["xmlns"] != SVG_NAMESPACE) return unsupported("SVG root must declare the SVG namespace.")
+                    attributes["xmlns:xlink"]?.let { declared ->
+                        if (declared != XLINK_NAMESPACE) {
+                            return unsupported("SVG root must declare the XLink namespace, http://www.w3.org/1999/xlink.")
+                        }
+                    }
                     val id = attributes["id"]
                     val targetGlyphId = id?.let(::parseGlyphTargetId)
                     if (id != null && targetGlyphId == null) {
@@ -2634,7 +2642,8 @@ private const val SVG_HEADER_LENGTH: Int = 10
 private const val DOCUMENT_LIST_HEADER_LENGTH: Int = 2
 private const val DOCUMENT_RECORD_LENGTH: Int = 12
 private const val SVG_NAMESPACE: String = "http://www.w3.org/2000/svg"
-private val SVG_ATTRIBUTES: Set<String> = setOf("xmlns", "id")
+private const val XLINK_NAMESPACE: String = "http://www.w3.org/1999/xlink"
+private val SVG_ATTRIBUTES: Set<String> = setOf("xmlns", "xmlns:xlink", "version", "id")
 private val GROUP_ATTRIBUTES: Set<String> = setOf("transform", "id")
 private val PATH_ATTRIBUTES: Set<String> = setOf("d", "fill", "fill-opacity", "clip-path")
 private val RECT_ATTRIBUTES: Set<String> = setOf("x", "y", "width", "height", "fill", "fill-opacity", "clip-path")

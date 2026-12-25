@@ -237,44 +237,9 @@ class SvgOpenTypeReaderTest {
         document: String,
         firstGlyphId: Int = 1,
         lastGlyphId: Int = 1,
-    ): ByteArray {
-        val documentBytes = document.encodeToByteArray()
-        val documentListOffset = 10
-        val documentOffset = 14
-        return ByteArray(documentListOffset + documentOffset + documentBytes.size).also { table ->
-            table.writeUInt32(2, documentListOffset.toUInt())
-            table.writeUInt16(documentListOffset, 1)
-            val record = documentListOffset + 2
-            table.writeUInt16(record, firstGlyphId)
-            table.writeUInt16(record + 2, lastGlyphId)
-            table.writeUInt32(record + 4, documentOffset.toUInt())
-            table.writeUInt32(record + 8, documentBytes.size.toUInt())
-            documentBytes.copyInto(table, destinationOffset = documentListOffset + documentOffset)
-        }
-    }
+    ): ByteArray = svgTestTable(document, firstGlyphId, lastGlyphId)
 
-    private fun overlappingSvgTable(document: String): ByteArray {
-        val documentBytes = document.encodeToByteArray()
-        val documentListOffset = 10
-        val documentOffset = 26
-        return ByteArray(documentListOffset + documentOffset + documentBytes.size).also { table ->
-            table.writeUInt32(2, documentListOffset.toUInt())
-            table.writeUInt16(documentListOffset, 2)
-            repeat(2) { index ->
-                val record = documentListOffset + 2 + index * 12
-                table.writeUInt16(record, index + 1)
-                table.writeUInt16(record + 2, index + 1)
-                table.writeUInt32(record + 4, documentOffset.toUInt())
-                table.writeUInt32(record + 8, documentBytes.size.toUInt())
-            }
-            documentBytes.copyInto(table, destinationOffset = documentListOffset + documentOffset)
-        }
-    }
-}
-
-private fun ByteArray.writeUInt16(offset: Int, value: Int) {
-    this[offset] = (value ushr 8).toByte()
-    this[offset + 1] = value.toByte()
+    private fun overlappingSvgTable(document: String): ByteArray = svgOverlappingTestTable(document)
 }
 
 private fun ByteArray.writeUInt32(offset: Int, value: UInt) {
