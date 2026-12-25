@@ -513,6 +513,29 @@ class SvgInOpenTypeGlyphRepresentationTest {
     }
 
     @Test
+    fun materializesASharedBaseThroughUseOnTheAuditedRoute() {
+        val document = """
+            <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+              <defs>
+                <linearGradient id="grad" x1="0%" y1="0%" x2="0%" y2="100%">
+                  <stop offset="0%" stop-color="darkblue" stop-opacity="1"/><stop offset="100%" stop-color="#00aab3" stop-opacity="1"/>
+                </linearGradient>
+                <g id="i-base"><rect x="100" y="570" width="200" height="430" fill="url(#grad)"/></g>
+              </defs>
+              <g id="glyph1" transform="translate(0,-1000)"><use xlink:href="#i-base"/><rect x="100" y="365" width="200" height="135" fill="darkblue"/></g>
+            </svg>
+        """.trimIndent()
+
+        val paint = assertIs<GlyphRepresentation.Paint>(
+            resolveSvgDocument(document, listOf(gradientProfile(maxPaths = 2, maxGradients = 1, maxNodes = 5))).representation,
+        ).paint
+
+        // The referenced stem, clipped by its gradient, and the dot of the i: found by kind, the node order apart.
+        assertEquals(GlyphPaintPathCommand.MoveTo(100.0, -430.0), paint.nodes.filterIsInstance<GlyphPaintNode.PathClip>().single().path.commands.first())
+        assertEquals(GlyphColor(0, 0, 0x8B), paint.nodes.filterIsInstance<GlyphPaintNode.Path>().single().color)
+    }
+
+    @Test
     fun rectangularClipChildDefaultsItsOmittedOriginToZero() {
         val document = """
             <svg xmlns="http://www.w3.org/2000/svg" id="glyph1">
