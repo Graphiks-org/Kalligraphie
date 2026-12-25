@@ -14,7 +14,6 @@ import org.graphiks.kalligraphie.api.GlyphPaintTransformKind
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.hypot
-import kotlin.math.abs
 import kotlin.math.sin
 import kotlin.math.tan
 import kotlin.test.Test
@@ -397,6 +396,60 @@ class SvgOpenTypeGeometryTest {
         )
         assertEquals(4, pathCommands("M0 0 A1 1 0 0 1 10 0 Z").size) // impossible radii are scaled up: a half-circle, two cubics
         assertEquals(2, pathCommands("M4 5 A9 9 0 1 1 4 5 Z").size) // endpoints coincide: nothing
+    }
+
+    @Test
+    fun aShapeTransformComposesAfterTheAncestorTransform() {
+        val document =
+            """<svg id="glyph1" xmlns="http://www.w3.org/2000/svg"><g transform="translate(10 20)"><rect x="1" y="2" width="3" height="4" transform="scale(2)" fill="#00008b"/></g></svg>"""
+
+        assertEquals(
+            listOf(
+                GlyphPaintPathCommand.MoveTo(12.0, 24.0), GlyphPaintPathCommand.LineTo(18.0, 24.0),
+                GlyphPaintPathCommand.LineTo(18.0, 32.0), GlyphPaintPathCommand.LineTo(12.0, 32.0), GlyphPaintPathCommand.Close,
+            ),
+            assertIs<GlyphPaintNode.Path>(placed(document).nodes[0]).path.commands,
+        )
+    }
+
+    @Test
+    fun everyPaintedShapeTakesATransform() {
+        // Each shape's rightmost or first point, moved by 7 and 11: the first command of its path.
+        val formes = listOf(
+            """<path d="M0 0L1 0L0 1Z" transform="translate(7 11)"/>""" to 7.0,
+            """<rect width="3" height="4" transform="translate(7 11)"/>""" to 7.0,
+            """<polygon points="0,0 3,0 0,4" transform="translate(7 11)"/>""" to 7.0,
+            """<polyline points="0,0 3,0 0,4" transform="translate(7 11)"/>""" to 7.0,
+            """<circle cx="8" cy="0" r="1" transform="translate(7 11)"/>""" to 16.0,
+            """<ellipse cx="8" cy="0" rx="1" ry="2" transform="translate(7 11)"/>""" to 16.0,
+        )
+        for ((forme, attendu) in formes) {
+            val paint = assertIs<SvgGlyphPaint.Paint>(
+                svgSuccess(SvgOpenTypeReader.read(svgTestTable("""<svg id="glyph1" xmlns="http://www.w3.org/2000/svg">$forme</svg>"""), 2, svgTestProfile(), 1000)).glyphPaint(GlyphId(1)),
+                forme,
+            ).paint
+            val depart = assertIs<GlyphPaintNode.Path>(paint.nodes[0]).path.commands.first()
+            assertEquals(GlyphPaintPathCommand.MoveTo(attendu, 11.0), depart, forme)
+        }
+        // A line reads its transform and still paints nothing.
+        fun ligne(transform: String) =
+            SvgOpenTypeReader.read(
+                svgTestTable("""<svg id="glyph1" xmlns="http://www.w3.org/2000/svg"><line x1="0" y1="0" x2="1" y2="1" transform="$transform"/></svg>"""),
+                2, svgTestProfile(), 1000,
+            )
+        assertEquals(SvgGlyphPaint.Empty, svgSuccess(ligne("translate(7 11)")).glyphPaint(GlyphId(1)))
+        assertEquals("font.svg.invalid-transform", assertIs<FontError.FontDataFailure>(svgFailure(ligne("translate("))).code)
+    }
+
+    @Test
+    fun aShapeTransformConsumesTheAuthoredTransformBudget() {
+        val document =
+            """<svg id="glyph1" xmlns="http://www.w3.org/2000/svg"><rect width="3" height="4" transform="translate(1 2) scale(2)" fill="#00008b"/></svg>"""
+
+        assertIs<FontError.ResourceLimitExceeded>(
+            svgFailure(SvgOpenTypeReader.read(svgTestTable(document), 2, svgTestProfile(maxSvgTransformOperations = 1), 1000)),
+        )
+        svgSuccess(SvgOpenTypeReader.read(svgTestTable(document), 2, svgTestProfile(maxSvgTransformOperations = 2), 1000))
     }
 
     private data class Point2(val x: Double, val y: Double)
