@@ -146,6 +146,23 @@ class SvgOpenTypeGeometryTest {
     }
 
     @Test
+    fun reportsAPlacementOverflowAgainstItsCause() {
+        val viewBox = """viewBox="-1e308 0 1000 1000""""
+        val viewport = """viewBox="0 0 1000 1000" width="5e-324" height="5e-324" preserveAspectRatio="none""""
+        val cases = listOf(viewBox to "font.svg.invalid-view-box", viewport to "font.svg.invalid-viewport")
+        for ((attributes, code) in cases) {
+            val document = """<svg id="glyph1" xmlns="http://www.w3.org/2000/svg" $attributes><rect width="1" height="1" fill="#00008b"/></svg>"""
+            val result = SvgOpenTypeReader.read(
+                svgTestTable(document), 2,
+                svgTestProfile(schemaVersion = 2, nodeKinds = listOf(GlyphPaintNodeKind.PATH, GlyphPaintNodeKind.TRANSFORM), maxTransforms = 1),
+                2048,
+            )
+
+            assertEquals(code, assertIs<FontError.FontDataFailure>(svgFailure(result)).code, attributes)
+        }
+    }
+
+    @Test
     fun aPlacedDocumentNeedsTheTransformCapabilityAndItsBudget() {
         val document =
             """<svg id="glyph1" xmlns="http://www.w3.org/2000/svg" viewBox="0 1000 1000 1000"><rect x="100" y="570" width="200" height="430" fill="#00008b"/></svg>"""

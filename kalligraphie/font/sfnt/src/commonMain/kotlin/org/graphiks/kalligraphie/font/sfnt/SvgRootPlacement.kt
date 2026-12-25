@@ -132,7 +132,10 @@ internal fun svgRootPlacement(
     }
     val alignX = if (aspect.none) 0.0 else aspect.alignX
     val alignY = if (aspect.none) 0.0 else aspect.alignY
-    return placementOf(viewBox.minX, viewBox.minY, viewBox.width, viewBox.height, scaleX, scaleY, alignX, alignY, viewport, unitsPerEm)
+    return placementOf(
+        viewBox.minX, viewBox.minY, viewBox.width, viewBox.height, scaleX, scaleY, alignX, alignY, viewport, unitsPerEm,
+        "font.svg.invalid-view-box",
+    )
 }
 
 /** Places a document without a `viewBox` in the em square: its [viewport] fills it, axis by axis. */
@@ -140,8 +143,11 @@ internal fun svgRootScale(
     viewport: SvgViewport,
     unitsPerEm: Int,
 ): FontOperationResult<SvgPlacement> =
-    placementOf(0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, viewport, unitsPerEm)
+    placementOf(0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, viewport, unitsPerEm, "font.svg.invalid-viewport")
 
+/** Places a document; a placement outside the finite domain fails as [overflowCode], or as an invalid viewport when the
+ * viewport itself cannot be mapped to the em square.
+ */
 private fun placementOf(
     minX: Double,
     minY: Double,
@@ -153,6 +159,7 @@ private fun placementOf(
     alignY: Double,
     viewport: SvgViewport,
     unitsPerEm: Int,
+    overflowCode: String,
 ): FontOperationResult<SvgPlacement> {
     val toEmX = unitsPerEm.toDouble() / viewport.width
     val toEmY = unitsPerEm.toDouble() / viewport.height
@@ -163,7 +170,9 @@ private fun placementOf(
         dy = (alignY * viewport.height - (minY + alignY * height) * scaleY) * toEmY,
     )
     if (!placement.scaleX.isFinite() || !placement.scaleY.isFinite() || !placement.dx.isFinite() || !placement.dy.isFinite()) {
-        return invalidSvg("font.svg.invalid-viewport", "SVG document placement exceeds the portable coordinate domain.")
+        // A viewport that cannot be mapped to the em square is the viewport's doing; what remains is the viewBox's.
+        val cause = if (toEmX.isFinite() && toEmY.isFinite()) overflowCode else "font.svg.invalid-viewport"
+        return invalidSvg(cause, "SVG document placement exceeds the portable coordinate domain.")
     }
     return FontOperationResult.Success(placement)
 }
