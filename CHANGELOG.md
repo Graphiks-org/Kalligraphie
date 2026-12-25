@@ -131,6 +131,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The documentation site now embeds the API reference for the Kalligraphie modules.
 
 ### Added
+- `:kalligraphie:font:core` hands the requested palette (overrides included) and the foreground color to the SVG
+  route, so an SVG-only paint asset accepts every render variant instead of the default one alone; a palette the
+  font does not have is refused at acquisition.
 - `SvgOpenTypeReader.read`, `validateIndex` and `readGlyph` take the effective palette and the foreground color
   (trailing defaulted parameters) and resolve `currentColor` and `var(--colorN, fallback)` in `fill` and
   `stop-color` of SVG-in-OpenType documents. A palette entry keeps its alpha in its color, as a COLR v1 solid does.
