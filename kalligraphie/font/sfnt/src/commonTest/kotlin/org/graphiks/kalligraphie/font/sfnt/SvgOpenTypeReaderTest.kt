@@ -24,6 +24,7 @@ class SvgOpenTypeReaderTest {
             svgTable("<svg xmlns=\"http://www.w3.org/2000/svg\"><script/></svg>"),
             glyphCount = 2,
             profile = profile(),
+            unitsPerEm = 1000,
         )
 
         val failure = assertIs<FontOperationResult.Failure>(result)
@@ -39,6 +40,7 @@ class SvgOpenTypeReaderTest {
             ),
             glyphCount = 2,
             profile = profile(maxDepth = 2),
+            unitsPerEm = 1000,
         )
 
         val failure = assertIs<FontOperationResult.Failure>(result)
@@ -55,6 +57,7 @@ class SvgOpenTypeReaderTest {
             svgTable = table,
             glyphCount = 3,
             profile = profile(maxSourceBytes = table.size, maxSvgDocuments = 2),
+            unitsPerEm = 1000,
         )
 
         assertIs<FontError.ResourceLimitExceeded>(assertIs<FontOperationResult.Failure>(result).error)
@@ -68,6 +71,7 @@ class SvgOpenTypeReaderTest {
             svgTable = overlappingSvgTable(document),
             glyphCount = 3,
             profile = profile(maxSvgDocuments = 2, maxSvgTransformOperations = 1),
+            unitsPerEm = 1000,
         )
 
         assertIs<FontError.ResourceLimitExceeded>(assertIs<FontOperationResult.Failure>(result).error)
@@ -79,6 +83,7 @@ class SvgOpenTypeReaderTest {
             svgTable = ByteArray(10),
             glyphCount = 2,
             profile = profile(),
+            unitsPerEm = 1000,
         )
 
         assertIs<FontError.FontDataFailure>(assertIs<FontOperationResult.Failure>(result).error)
@@ -92,6 +97,7 @@ class SvgOpenTypeReaderTest {
             svgTable = table,
             glyphCount = 2,
             profile = profile(),
+            unitsPerEm = 1000,
         )
 
         assertIs<FontError.FontDataFailure>(assertIs<FontOperationResult.Failure>(result).error)
@@ -106,6 +112,7 @@ class SvgOpenTypeReaderTest {
             svgTable = table,
             glyphCount = 2,
             profile = profile(),
+            unitsPerEm = 1000,
         )
 
         assertIs<FontError.FontDataFailure>(assertIs<FontOperationResult.Failure>(result).error)
@@ -119,6 +126,7 @@ class SvgOpenTypeReaderTest {
             ),
             glyphCount = 2,
             profile = profile(),
+            unitsPerEm = 1000,
         )
 
         assertIs<FontError.FontDataFailure>(assertIs<FontOperationResult.Failure>(result).error)
@@ -130,6 +138,7 @@ class SvgOpenTypeReaderTest {
             svgTable("<svg xmlns=\"http://www.w3.org/2000/svg\" id=\"glyph1\"><path fill=\"#000000\" d=\"M0 0L1 0Z\"/></svg>"),
             glyphCount = 2,
             profile = profile(maxNodes = 1),
+            unitsPerEm = 1000,
         )
 
         assertIs<FontOperationResult.Success<SvgOpenTypeData>>(result)
@@ -146,6 +155,7 @@ class SvgOpenTypeReaderTest {
             ),
             glyphCount = 3,
             profile = profile(),
+            unitsPerEm = 1000,
             ),
         ).value
 
@@ -166,6 +176,7 @@ class SvgOpenTypeReaderTest {
             ),
             glyphCount = 3,
             profile = profile(),
+            unitsPerEm = 1000,
         )
 
         assertIs<FontError.FontDataFailure>(assertIs<FontOperationResult.Failure>(result).error)
@@ -180,6 +191,7 @@ class SvgOpenTypeReaderTest {
                 ),
                 glyphCount = 2,
                 profile = profile(),
+            unitsPerEm = 1000,
             ),
         ).value
 
@@ -200,6 +212,7 @@ class SvgOpenTypeReaderTest {
             ),
             glyphCount = 3,
             profile = profile(maxPaths = 1),
+            unitsPerEm = 1000,
         )
 
         assertIs<FontOperationResult.Success<SvgOpenTypeData>>(result)

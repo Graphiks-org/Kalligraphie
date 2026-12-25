@@ -118,25 +118,28 @@ public object SvgOpenTypeReader {
      * @param svgTable exact bytes of the OpenType `SVG ` table.
      * @param glyphCount glyph count from the owning TrueType face.
      * @param profile complete consumer capability and resource limits.
+     * @param unitsPerEm units per em of the owning face; places the documents in its em square.
      * @return fully normalized portable data, or a typed invalid-data, unsupported, or limit error.
      */
     public fun read(
         svgTable: ByteArray,
         glyphCount: Int,
         profile: PaintGraphProfile,
-    ): FontOperationResult<SvgOpenTypeData> = readSelected(svgTable, glyphCount, profile, null)
+        unitsPerEm: Int,
+    ): FontOperationResult<SvgOpenTypeData> = readSelected(svgTable, glyphCount, profile, unitsPerEm, null)
 
     /**
      * Validates the complete bounded SVG source/index without normalizing glyph payloads.
      *
      * Mixed color routes defer payload capabilities and graph limits until a covered glyph is
-     * requested. [svgTable], [glyphCount] and [profile] have the same meaning as in [read].
+     * requested. [svgTable], [glyphCount], [profile] and [unitsPerEm] have the same meaning as in [read].
      */
     public fun validateIndex(
         svgTable: ByteArray,
         glyphCount: Int,
         profile: PaintGraphProfile,
-    ): FontOperationResult<Unit> = when (val result = readSelected(svgTable, glyphCount, profile, -1)) {
+        unitsPerEm: Int,
+    ): FontOperationResult<Unit> = when (val result = readSelected(svgTable, glyphCount, profile, unitsPerEm, -1)) {
         is FontOperationResult.Success -> FontOperationResult.Success(Unit, result.diagnostics)
         is FontOperationResult.Failure -> result
         is FontOperationResult.Cancelled -> result
@@ -146,15 +149,16 @@ public object SvgOpenTypeReader {
      * Normalizes only the document covering [glyphId], preserving whole-document validation.
      *
      * All source bytes/index records remain bounded and validated; unrelated documents cannot
-     * reject this glyph's payload capability. [svgTable], [glyphCount] and [profile] are as in
+     * reject this glyph's payload capability. [svgTable], [glyphCount], [profile] and [unitsPerEm] are as in
      * [read]. A successful null result means no SVG record covers the requested glyph.
      */
     public fun readGlyph(
         svgTable: ByteArray,
         glyphCount: Int,
         profile: PaintGraphProfile,
+        unitsPerEm: Int,
         glyphId: GlyphId,
-    ): FontOperationResult<SvgGlyphPaint?> = when (val result = readSelected(svgTable, glyphCount, profile, glyphId.value)) {
+    ): FontOperationResult<SvgGlyphPaint?> = when (val result = readSelected(svgTable, glyphCount, profile, unitsPerEm, glyphId.value)) {
         is FontOperationResult.Success -> FontOperationResult.Success(result.value.glyphPaint(glyphId), result.diagnostics)
         is FontOperationResult.Failure -> result
         is FontOperationResult.Cancelled -> result
@@ -164,9 +168,13 @@ public object SvgOpenTypeReader {
         svgTable: ByteArray,
         glyphCount: Int,
         profile: PaintGraphProfile,
+        unitsPerEm: Int,
         selectedGlyphId: Int?,
     ): FontOperationResult<SvgOpenTypeData> {
         if (glyphCount <= 0) return invalid("font.svg.invalid-glyph-count", "SVG glyph count must be positive.")
+        if (unitsPerEm !in 16..16_384) {
+            return invalid("font.svg.invalid-units-per-em", "SVG placement requires a units-per-em value in 16..16384.")
+        }
         if (svgTable.size > profile.limits.maxSourceBytes) {
             return limit("SVG source-byte limit exceeded.")
         }

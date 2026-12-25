@@ -22,7 +22,7 @@ class SvgOpenTypeGeometryTest {
         """.trimIndent()
 
         val paint = assertIs<SvgGlyphPaint.Paint>(
-            svgSuccess(SvgOpenTypeReader.read(svgTestTable(document), 2, svgTestProfile())).glyphPaint(GlyphId(1)),
+            svgSuccess(SvgOpenTypeReader.read(svgTestTable(document), 2, svgTestProfile(), 1000)).glyphPaint(GlyphId(1)),
         ).paint
 
         assertEquals(GlyphPaintOrigin.SVG, paint.origin)
@@ -41,7 +41,20 @@ class SvgOpenTypeGeometryTest {
             """<svg id="glyph1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://example.invalid/xlink"><path d="M0 0L1 0Z" fill="#102030"/></svg>"""
 
         assertIs<FontError.UnsupportedRepresentationProfile>(
-            svgFailure(SvgOpenTypeReader.read(svgTestTable(document), 2, svgTestProfile())),
+            svgFailure(SvgOpenTypeReader.read(svgTestTable(document), 2, svgTestProfile(), 1000)),
         )
+    }
+
+    @Test
+    fun rejectsAUnitsPerEmOutsideTheHeadTableDomain() {
+        val document = """<svg id="glyph1" xmlns="http://www.w3.org/2000/svg"><path d="M0 0L1 0L0 1Z" fill="#102030"/></svg>"""
+        for (unitsPerEm in listOf(0, 15, 16_385, -1)) {
+            val error = assertIs<FontError.FontDataFailure>(
+                svgFailure(SvgOpenTypeReader.read(svgTestTable(document), 2, svgTestProfile(), unitsPerEm)),
+            )
+            assertEquals("font.svg.invalid-units-per-em", error.code, "unitsPerEm $unitsPerEm")
+        }
+        svgSuccess(SvgOpenTypeReader.read(svgTestTable(document), 2, svgTestProfile(), 16))
+        svgSuccess(SvgOpenTypeReader.read(svgTestTable(document), 2, svgTestProfile(), 16_384))
     }
 }

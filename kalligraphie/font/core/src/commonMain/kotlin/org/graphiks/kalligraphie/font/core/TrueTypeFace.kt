@@ -877,7 +877,7 @@ internal data class TrueTypeFontInstance(
         }
         val svg = slice(resource.preparedFont.copySourceBytes(), svgRecord)
             ?: return failure(FontError.InvalidFontData("SVG table exceeds embedded source bytes.", FontDiagnosticLocation.Table("SVG ")))
-        return SvgOpenTypeReader.read(svg, parsedFont.metadata.glyphCount, profile)
+        return SvgOpenTypeReader.read(svg, parsedFont.metadata.glyphCount, profile, parsedFont.metadata.unitsPerEm)
     }
 
     private fun readMixedSvgSource(profile: PaintGraphProfile): FontOperationResult<ColrV1SvgSource> {
@@ -888,8 +888,11 @@ internal data class TrueTypeFontInstance(
         }
         val svg = slice(resource.preparedFont.copySourceBytes(), svgRecord)
             ?: return failure(FontError.InvalidFontData("SVG table exceeds embedded source bytes.", FontDiagnosticLocation.Table("SVG ")))
-        return when (val result = SvgOpenTypeReader.validateIndex(svg, parsedFont.metadata.glyphCount, profile)) {
-            is FontOperationResult.Success -> FontOperationResult.Success(ColrV1SvgSource(svg, parsedFont.metadata.glyphCount), result.diagnostics)
+        return when (val result = SvgOpenTypeReader.validateIndex(svg, parsedFont.metadata.glyphCount, profile, parsedFont.metadata.unitsPerEm)) {
+            is FontOperationResult.Success -> FontOperationResult.Success(
+                ColrV1SvgSource(svg, parsedFont.metadata.glyphCount, parsedFont.metadata.unitsPerEm),
+                result.diagnostics,
+            )
             is FontOperationResult.Failure -> result
             is FontOperationResult.Cancelled -> result
         }
