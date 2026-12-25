@@ -25,3 +25,28 @@ internal fun svgPointsPath(
     commands += RawPathCommand.Close
     return FontOperationResult.Success(commands)
 }
+
+/** The constant of the cubic approximation of a quarter circle: 4/3 * (sqrt(2) - 1). */
+private const val CUBIC_ARC: Double = 0.5522847498307936
+
+/**
+ * The path of a `circle` or an `ellipse` of radii [rx] and [ry] centred on (`cx`, `cy`): four cubic arcs, one per
+ * quadrant, clockwise in document coordinates, from the rightmost point back to it. The radii must be non-negative.
+ */
+internal fun svgEllipsePath(
+    cx: Double,
+    cy: Double,
+    rx: Double,
+    ry: Double,
+): List<RawPathCommand> {
+    val kx = rx * CUBIC_ARC
+    val ky = ry * CUBIC_ARC
+    return listOf(
+        RawPathCommand.MoveTo(Point(cx + rx, cy)),
+        RawPathCommand.CubicTo(Point(cx + rx, cy + ky), Point(cx + kx, cy + ry), Point(cx, cy + ry)),
+        RawPathCommand.CubicTo(Point(cx - kx, cy + ry), Point(cx - rx, cy + ky), Point(cx - rx, cy)),
+        RawPathCommand.CubicTo(Point(cx - rx, cy - ky), Point(cx - kx, cy - ry), Point(cx, cy - ry)),
+        RawPathCommand.CubicTo(Point(cx + kx, cy - ry), Point(cx + rx, cy - ky), Point(cx + rx, cy)),
+        RawPathCommand.Close,
+    )
+}

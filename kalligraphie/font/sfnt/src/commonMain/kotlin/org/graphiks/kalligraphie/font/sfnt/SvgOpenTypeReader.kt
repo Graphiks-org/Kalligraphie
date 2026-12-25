@@ -875,6 +875,37 @@ private class SvgDocumentParser(
                     )?.let { failure -> return failure }
                 }
 
+                "circle", "ellipse" -> {
+                    if (
+                        stack.lastOrNull()?.name !in PAINT_CONTAINER_ELEMENTS ||
+                        !selfClosing ||
+                        attributes.keys.any { key -> key !in (if (name == "circle") CIRCLE_ATTRIBUTES else ELLIPSE_ATTRIBUTES) }
+                    ) {
+                        return unsupported("Only self-closing circles and ellipses in the static fill subset are supported.")
+                    }
+                    val cx = parseSvgNumber(attributes.getOrElse("cx") { "0" })
+                        ?: return invalid("font.svg.invalid-shape", "SVG $name cx is invalid.")
+                    val cy = parseSvgNumber(attributes.getOrElse("cy") { "0" })
+                        ?: return invalid("font.svg.invalid-shape", "SVG $name cy is invalid.")
+                    val rx = attributes[if (name == "circle") "r" else "rx"]?.let(::parseSvgNumber)
+                        ?: return invalid("font.svg.invalid-shape", "SVG $name radius is required and must be finite.")
+                    val ry = if (name == "circle") {
+                        rx
+                    } else {
+                        attributes["ry"]?.let(::parseSvgNumber)
+                            ?: return invalid("font.svg.invalid-shape", "SVG ellipse ry is required and must be finite.")
+                    }
+                    if (rx < 0.0 || ry < 0.0) return invalid("font.svg.invalid-shape", "SVG $name radii must be non-negative.")
+                    paintShape(
+                        attributes = attributes,
+                        shapes = "circles and ellipses",
+                        empty = rx == 0.0 || ry == 0.0,
+                        materialize = { transform -> materializePath(svgEllipsePath(cx, cy, rx, ry), transform) },
+                        rectangle = null,
+                        element = stack.last(),
+                    ).failureOrNull()?.let { failure -> return failure }
+                }
+
                 "polygon", "polyline" -> {
                     if (
                         stack.lastOrNull()?.name !in PAINT_CONTAINER_ELEMENTS ||
@@ -2845,6 +2876,8 @@ private val PATH_ATTRIBUTES: Set<String> = setOf("d", "fill", "fill-opacity", "c
 private val RECT_ATTRIBUTES: Set<String> = setOf("x", "y", "width", "height", "fill", "fill-opacity", "clip-path")
 private val POLYGON_ATTRIBUTES: Set<String> = setOf("points", "fill", "fill-opacity", "clip-path")
 private val LINE_ATTRIBUTES: Set<String> = setOf("x1", "y1", "x2", "y2", "fill", "fill-opacity", "clip-path")
+private val CIRCLE_ATTRIBUTES: Set<String> = setOf("cx", "cy", "r", "fill", "fill-opacity", "clip-path")
+private val ELLIPSE_ATTRIBUTES: Set<String> = setOf("cx", "cy", "rx", "ry", "fill", "fill-opacity", "clip-path")
 private val CLIP_PATH_ATTRIBUTES: Set<String> = setOf("id", "clipPathUnits", "transform")
 private val CLIP_PATH_CHILD_PATH_ATTRIBUTES: Set<String> = setOf("d", "transform")
 private val CLIP_PATH_CHILD_RECT_ATTRIBUTES: Set<String> = setOf("x", "y", "width", "height", "transform")

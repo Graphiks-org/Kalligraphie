@@ -291,4 +291,44 @@ class SvgOpenTypeGeometryTest {
             assertIs<FontError.FontDataFailure>(svgFailure(SvgOpenTypeReader.read(svgTestTable(bidon), 2, svgTestProfile(), 1000))).code,
         )
     }
+
+    @Test
+    fun approximatesACircleByFourCubicArcs() {
+        val document = """<svg id="glyph1" xmlns="http://www.w3.org/2000/svg"><circle cx="500" cy="500" r="100" fill="#00008b"/></svg>"""
+
+        val commands = assertIs<GlyphPaintNode.Path>(placed(document).nodes[0]).path.commands
+
+        val k = 100 * 0.5522847498307936
+        assertEquals(6, commands.size)
+        assertEquals(GlyphPaintPathCommand.MoveTo(600.0, 500.0), commands[0])
+        val premier = assertIs<GlyphPaintPathCommand.CubicTo>(commands[1])
+        assertEquals(600.0, premier.control1X, 1e-9); assertEquals(500.0 + k, premier.control1Y, 1e-9)
+        assertEquals(500.0 + k, premier.control2X, 1e-9); assertEquals(600.0, premier.control2Y, 1e-9)
+        assertEquals(500.0, premier.endX, 1e-9); assertEquals(600.0, premier.endY, 1e-9)
+        val dernier = assertIs<GlyphPaintPathCommand.CubicTo>(commands[4])
+        assertEquals(600.0, dernier.endX, 1e-9); assertEquals(500.0, dernier.endY, 1e-9)
+        assertEquals(GlyphPaintPathCommand.Close, commands[5])
+    }
+
+    @Test
+    fun zeroRadiusCirclesAndEllipsesPaintNothing() {
+        for (element in listOf("""<circle cx="1" cy="1" r="0" fill="#00008b"/>""", """<ellipse cx="1" cy="1" rx="0" ry="5" fill="#00008b"/>""")) {
+            val document = """<svg id="glyph1" xmlns="http://www.w3.org/2000/svg">$element</svg>"""
+
+            assertEquals(
+                SvgGlyphPaint.Empty,
+                svgSuccess(SvgOpenTypeReader.read(svgTestTable(document), 2, svgTestProfile(), 1000)).glyphPaint(GlyphId(1)),
+                element,
+            )
+        }
+        for (element in listOf("""<circle cx="1" cy="1" r="-1"/>""", """<ellipse rx="-1" ry="5"/>""", """<ellipse rx="1"/>""")) {
+            val document = """<svg id="glyph1" xmlns="http://www.w3.org/2000/svg">$element</svg>"""
+
+            assertEquals(
+                "font.svg.invalid-shape",
+                assertIs<FontError.FontDataFailure>(svgFailure(SvgOpenTypeReader.read(svgTestTable(document), 2, svgTestProfile(), 1000))).code,
+                element,
+            )
+        }
+    }
 }
