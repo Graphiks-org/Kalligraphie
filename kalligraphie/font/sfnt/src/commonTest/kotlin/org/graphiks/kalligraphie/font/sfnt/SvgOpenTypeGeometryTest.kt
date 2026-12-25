@@ -217,24 +217,24 @@ class SvgOpenTypeGeometryTest {
     @Test
     fun rootWidthAndHeightDeclareTheViewport() {
         // A viewport of 1000 user units, scaled to the em square: the placement of the viewBox, times 2.048.
-        val mille = matrixOf(
+        val thousandUnits = matrixOf(
             """<svg id="glyph1" xmlns="http://www.w3.org/2000/svg" viewBox="0 1000 1000 1000" width="1000" height="1000"><rect width="1" height="1" fill="#00008b"/></svg>""",
         )
-        assertEquals(2.048, mille.xx, 1e-9)
-        assertEquals(-2048.0, mille.dy, 1e-9)
+        assertEquals(2.048, thousandUnits.xx, 1e-9)
+        assertEquals(-2048.0, thousandUnits.dy, 1e-9)
         // Without a viewBox, width and height scale the document to the em square.
-        val sansViewBox = matrixOf(
+        val withoutViewBox = matrixOf(
             """<svg id="glyph1" xmlns="http://www.w3.org/2000/svg" width="1024" height="2048"><rect width="1" height="1" fill="#00008b"/></svg>""",
         )
-        assertEquals(2.0, sansViewBox.xx, 0.0)
-        assertEquals(1.0, sansViewBox.yy, 0.0)
-        assertEquals(0.0, sansViewBox.dx, 0.0)
-        assertEquals(0.0, sansViewBox.dy, 0.0)
+        assertEquals(2.0, withoutViewBox.xx, 0.0)
+        assertEquals(1.0, withoutViewBox.yy, 0.0)
+        assertEquals(0.0, withoutViewBox.dx, 0.0)
+        assertEquals(0.0, withoutViewBox.dy, 0.0)
         // A viewBox equal to the em square, with width and height equal to the units per em: still no node.
-        val identite = placed(
+        val identity = placed(
             """<svg id="glyph1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2048 2048" width="2048px" height="2048px"><rect width="1" height="1" fill="#00008b"/></svg>""",
         )
-        assertEquals(1, identite.nodes.size)
+        assertEquals(1, identity.nodes.size)
     }
 
     @Test
@@ -324,10 +324,10 @@ class SvgOpenTypeGeometryTest {
         val document = """<svg id="glyph1" xmlns="http://www.w3.org/2000/svg"><line x1="1" y1="2" x2="3" y2="4" fill="#00008b"/></svg>"""
 
         assertEquals(SvgGlyphPaint.Empty, svgSuccess(SvgOpenTypeReader.read(svgTestTable(document), 2, svgTestProfile(), 1000)).glyphPaint(GlyphId(1)))
-        val bidon = """<svg id="glyph1" xmlns="http://www.w3.org/2000/svg"><line x1="a" y1="2" x2="3" y2="4"/></svg>"""
+        val malformedLine = """<svg id="glyph1" xmlns="http://www.w3.org/2000/svg"><line x1="a" y1="2" x2="3" y2="4"/></svg>"""
         assertEquals(
             "font.svg.invalid-shape",
-            assertIs<FontError.FontDataFailure>(svgFailure(SvgOpenTypeReader.read(svgTestTable(bidon), 2, svgTestProfile(), 1000))).code,
+            assertIs<FontError.FontDataFailure>(svgFailure(SvgOpenTypeReader.read(svgTestTable(malformedLine), 2, svgTestProfile(), 1000))).code,
         )
     }
 
@@ -340,12 +340,12 @@ class SvgOpenTypeGeometryTest {
         val k = 100 * 0.5522847498307936
         assertEquals(6, commands.size)
         assertEquals(GlyphPaintPathCommand.MoveTo(600.0, 500.0), commands[0])
-        val premier = assertIs<GlyphPaintPathCommand.CubicTo>(commands[1])
-        assertEquals(600.0, premier.control1X, 1e-9); assertEquals(500.0 + k, premier.control1Y, 1e-9)
-        assertEquals(500.0 + k, premier.control2X, 1e-9); assertEquals(600.0, premier.control2Y, 1e-9)
-        assertEquals(500.0, premier.endX, 1e-9); assertEquals(600.0, premier.endY, 1e-9)
-        val dernier = assertIs<GlyphPaintPathCommand.CubicTo>(commands[4])
-        assertEquals(600.0, dernier.endX, 1e-9); assertEquals(500.0, dernier.endY, 1e-9)
+        val first = assertIs<GlyphPaintPathCommand.CubicTo>(commands[1])
+        assertEquals(600.0, first.control1X, 1e-9); assertEquals(500.0 + k, first.control1Y, 1e-9)
+        assertEquals(500.0 + k, first.control2X, 1e-9); assertEquals(600.0, first.control2Y, 1e-9)
+        assertEquals(500.0, first.endX, 1e-9); assertEquals(600.0, first.endY, 1e-9)
+        val last = assertIs<GlyphPaintPathCommand.CubicTo>(commands[4])
+        assertEquals(600.0, last.endX, 1e-9); assertEquals(500.0, last.endY, 1e-9)
         assertEquals(GlyphPaintPathCommand.Close, commands[5])
     }
 
@@ -399,13 +399,13 @@ class SvgOpenTypeGeometryTest {
         val commands = pathCommands("M0 0 L3 3 T9 9 Z")
 
         assertEquals(GlyphPaintPathCommand.LineTo(3.0, 3.0), commands[1])
-        val cubique = assertIs<GlyphPaintPathCommand.CubicTo>(commands[2])
-        assertEquals(3.0, cubique.control1X, 1e-9)
-        assertEquals(3.0, cubique.control1Y, 1e-9)
-        assertEquals(5.0, cubique.control2X, 1e-9)
-        assertEquals(5.0, cubique.control2Y, 1e-9)
-        assertEquals(9.0, cubique.endX, 0.0)
-        assertEquals(9.0, cubique.endY, 0.0)
+        val segment = assertIs<GlyphPaintPathCommand.CubicTo>(commands[2])
+        assertEquals(3.0, segment.control1X, 1e-9)
+        assertEquals(3.0, segment.control1Y, 1e-9)
+        assertEquals(5.0, segment.control2X, 1e-9)
+        assertEquals(5.0, segment.control2Y, 1e-9)
+        assertEquals(9.0, segment.endX, 0.0)
+        assertEquals(9.0, segment.endY, 0.0)
     }
 
     @Test
@@ -414,13 +414,13 @@ class SvgOpenTypeGeometryTest {
 
         assertEquals(GlyphPaintPathCommand.MoveTo(0.0, 0.0), arc[0])
         assertEquals(4, arc.size) // a half-circle: MoveTo, two cubics, Close
-        val premier = assertIs<GlyphPaintPathCommand.CubicTo>(arc[1])
+        val first = assertIs<GlyphPaintPathCommand.CubicTo>(arc[1])
         val second = assertIs<GlyphPaintPathCommand.CubicTo>(arc[2])
         val k = 50.0 * 4.0 / 3.0 * tan(PI / 8)
-        assertEquals(50.0, premier.endX, 1e-9)
-        assertEquals(-50.0, premier.endY, 1e-9) // sweep 1 turns clockwise on screen: over the top
-        assertEquals(0.0, premier.control1X, 1e-9)
-        assertEquals(-k, premier.control1Y, 1e-9)
+        assertEquals(50.0, first.endX, 1e-9)
+        assertEquals(-50.0, first.endY, 1e-9) // sweep 1 turns clockwise on screen: over the top
+        assertEquals(0.0, first.control1X, 1e-9)
+        assertEquals(-k, first.control1Y, 1e-9)
         assertEquals(100.0, second.endX, 1e-9)
         assertEquals(0.0, second.endY, 1e-9)
         assertEquals(
@@ -448,7 +448,7 @@ class SvgOpenTypeGeometryTest {
     @Test
     fun everyPaintedShapeTakesATransform() {
         // Each shape's rightmost or first point, moved by 7 and 11: the first command of its path.
-        val formes = listOf(
+        val shapes = listOf(
             """<path d="M0 0L1 0L0 1Z" transform="translate(7 11)"/>""" to 7.0,
             """<rect width="3" height="4" transform="translate(7 11)"/>""" to 7.0,
             """<polygon points="0,0 3,0 0,4" transform="translate(7 11)"/>""" to 7.0,
@@ -456,22 +456,22 @@ class SvgOpenTypeGeometryTest {
             """<circle cx="8" cy="0" r="1" transform="translate(7 11)"/>""" to 16.0,
             """<ellipse cx="8" cy="0" rx="1" ry="2" transform="translate(7 11)"/>""" to 16.0,
         )
-        for ((forme, attendu) in formes) {
+        for ((shape, expectedX) in shapes) {
             val paint = assertIs<SvgGlyphPaint.Paint>(
-                svgSuccess(SvgOpenTypeReader.read(svgTestTable("""<svg id="glyph1" xmlns="http://www.w3.org/2000/svg">$forme</svg>"""), 2, svgTestProfile(), 1000)).glyphPaint(GlyphId(1)),
-                forme,
+                svgSuccess(SvgOpenTypeReader.read(svgTestTable("""<svg id="glyph1" xmlns="http://www.w3.org/2000/svg">$shape</svg>"""), 2, svgTestProfile(), 1000)).glyphPaint(GlyphId(1)),
+                shape,
             ).paint
-            val depart = assertIs<GlyphPaintNode.Path>(paint.nodes[0]).path.commands.first()
-            assertEquals(GlyphPaintPathCommand.MoveTo(attendu, 11.0), depart, forme)
+            val start = assertIs<GlyphPaintNode.Path>(paint.nodes[0]).path.commands.first()
+            assertEquals(GlyphPaintPathCommand.MoveTo(expectedX, 11.0), start, shape)
         }
         // A line reads its transform and still paints nothing.
-        fun ligne(transform: String) =
+        fun line(transform: String) =
             SvgOpenTypeReader.read(
                 svgTestTable("""<svg id="glyph1" xmlns="http://www.w3.org/2000/svg"><line x1="0" y1="0" x2="1" y2="1" transform="$transform"/></svg>"""),
                 2, svgTestProfile(), 1000,
             )
-        assertEquals(SvgGlyphPaint.Empty, svgSuccess(ligne("translate(7 11)")).glyphPaint(GlyphId(1)))
-        assertEquals("font.svg.invalid-transform", assertIs<FontError.FontDataFailure>(svgFailure(ligne("translate("))).code)
+        assertEquals(SvgGlyphPaint.Empty, svgSuccess(line("translate(7 11)")).glyphPaint(GlyphId(1)))
+        assertEquals("font.svg.invalid-transform", assertIs<FontError.FontDataFailure>(svgFailure(line("translate("))).code)
     }
 
     @Test
@@ -568,14 +568,14 @@ class SvgOpenTypeGeometryTest {
         for (large in listOf(0, 1)) {
             val a = point(PI / 6.0)
             val b = point(7.0 * PI / 6.0)
-            val sensPositif = arc(a, b, large, 1)
-            assertEquals(2, sensPositif.size, "large $large, sweep 1")
-            assertEquals(point(2.0 * PI / 3.0).x, sensPositif[0].endX, 1e-6, "large $large, sweep 1")
-            assertEquals(point(2.0 * PI / 3.0).y, sensPositif[0].endY, 1e-6, "large $large, sweep 1")
-            val sensNegatif = arc(a, b, large, 0)
-            assertEquals(2, sensNegatif.size, "large $large, sweep 0")
-            assertEquals(point(-PI / 3.0).x, sensNegatif[0].endX, 1e-6, "large $large, sweep 0")
-            assertEquals(point(-PI / 3.0).y, sensNegatif[0].endY, 1e-6, "large $large, sweep 0")
+            val positiveSweep = arc(a, b, large, 1)
+            assertEquals(2, positiveSweep.size, "large $large, sweep 1")
+            assertEquals(point(2.0 * PI / 3.0).x, positiveSweep[0].endX, 1e-6, "large $large, sweep 1")
+            assertEquals(point(2.0 * PI / 3.0).y, positiveSweep[0].endY, 1e-6, "large $large, sweep 1")
+            val negativeSweep = arc(a, b, large, 0)
+            assertEquals(2, negativeSweep.size, "large $large, sweep 0")
+            assertEquals(point(-PI / 3.0).x, negativeSweep[0].endX, 1e-6, "large $large, sweep 0")
+            assertEquals(point(-PI / 3.0).y, negativeSweep[0].endY, 1e-6, "large $large, sweep 0")
         }
 
         // Two other points share two ellipses of these radii and rotation: this one, and the one whose centre is
@@ -583,23 +583,23 @@ class SvgOpenTypeGeometryTest {
         // the first; the two others follow the second.
         val a = point(PI / 6.0)
         val b = point(100.0 * PI / 180.0)
-        val reflechi = Point2(a.x + b.x - 50.0, a.y + b.y - 40.0)
-        val ellipses = mapOf(0 to 1 to Point2(50.0, 40.0), 1 to 0 to Point2(50.0, 40.0), 0 to 0 to reflechi, 1 to 1 to reflechi)
-        assertTrue(hypot(reflechi.x - 50.0, reflechi.y - 40.0) > 1.0, "the chord is not a diameter: the two ellipses differ")
+        val reflected = Point2(a.x + b.x - 50.0, a.y + b.y - 40.0)
+        val ellipses = mapOf(0 to 1 to Point2(50.0, 40.0), 1 to 0 to Point2(50.0, 40.0), 0 to 0 to reflected, 1 to 1 to reflected)
+        assertTrue(hypot(reflected.x - 50.0, reflected.y - 40.0) > 1.0, "the chord is not a diameter: the two ellipses differ")
         for ((large, sweep) in listOf(0 to 1, 1 to 0, 0 to 0, 1 to 1)) {
             val centre = ellipses.getValue(large to sweep)
-            val cubiques = arc(a, b, large, sweep)
-            assertTrue(cubiques.size in 1..4, "large $large, sweep $sweep : ${cubiques.size} segments")
-            var depart = a
-            for (cubique in cubiques) {
+            val segments = arc(a, b, large, sweep)
+            assertTrue(segments.size in 1..4, "large $large, sweep $sweep : ${segments.size} segments")
+            var start = a
+            for (segment in segments) {
                 // Every end lies on the ellipse; the middle of each segment too, up to the cubic approximation of
                 // an arc of at most a quarter turn (2.7e-4 of the radius).
-                assertEquals(1.0, scaledRadius(Point2(cubique.endX, cubique.endY), centre), 1e-9, "large $large, sweep $sweep")
-                assertEquals(1.0, scaledRadius(cubicPoint(depart, cubique, 0.5), centre), 1e-3, "large $large, sweep $sweep, middle")
-                depart = Point2(cubique.endX, cubique.endY)
+                assertEquals(1.0, scaledRadius(Point2(segment.endX, segment.endY), centre), 1e-9, "large $large, sweep $sweep")
+                assertEquals(1.0, scaledRadius(cubicPoint(start, segment, 0.5), centre), 1e-3, "large $large, sweep $sweep, middle")
+                start = Point2(segment.endX, segment.endY)
             }
-            assertEquals(b.x, cubiques.last().endX, 0.0, "large $large, sweep $sweep: the arc ends where it is told")
-            assertEquals(b.y, cubiques.last().endY, 0.0, "large $large, sweep $sweep: the arc ends where it is told")
+            assertEquals(b.x, segments.last().endX, 0.0, "large $large, sweep $sweep: the arc ends where it is told")
+            assertEquals(b.y, segments.last().endY, 0.0, "large $large, sweep $sweep: the arc ends where it is told")
         }
         assertEquals(1, arc(a, b, 0, 1).size, "a small arc is one segment")
         assertEquals(4, arc(a, b, 1, 0).size, "the large way around is four segments")
