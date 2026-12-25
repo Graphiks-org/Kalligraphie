@@ -30,16 +30,18 @@ The supported functional scope is intentionally narrow:
   outlines and ordered groups, plus schema 2 or schema 3 static COLR version 1
   paint graphs backed by CPAL version 0 or 1;
 - SVG-in-OpenType table version 0 with raw UTF-8 or single-member gzip UTF-8
-  documents: `svg` and `g` containers; self-closing `path` elements with
-  `M`, `L`, `H`, `V`, `C`, `S`, and `Z`; and a static
-  `defs`/`linearGradient`/`radialGradient`/`stop` subset. Paths and rectangles
-  accept `#RRGGBB` or `fill="none"`, with optional `fill-opacity`, and may
+  documents, placed in the em square from the `viewBox` of their root: `svg`
+  and `g` containers; self-closing `path` elements with `M`, `L`, `H`, `V`, `C`,
+  `S`, `Q`, `T`, `A`, and `Z`; the shapes `rect`, `polygon`, `polyline`,
+  `circle`, and `ellipse` (`line` is validated and paints nothing); and a
+  static `defs`/`linearGradient`/`radialGradient`/`stop` subset. Paths and
+  shapes accept `#RRGGBB` or `fill="none"`, with optional `fill-opacity`, and may
   reference a preceding local linear or concentric radial gradient in the
   coordinate spaces described below. They may also reference a bounded
   `userSpaceOnUse` `clipPath` with one path or sharp-cornered rectangle child.
-  `translate`, `scale`, `rotate`, `skewX`, `skewY`, and
-  six-coefficient affine `matrix` transforms are supported. The exact gradient
-  subset and remaining exclusions are described below;
+  `translate`, `scale`, `rotate`, `skewX`, `skewY`, and six-coefficient affine
+  `matrix` transforms are supported, on groups and on the painted shapes. The
+  exact gradient subset and remaining exclusions are described below;
 - bitmap schema version 2 strikes identified by their exact pixels-per-em
   (ppem) pair and bit depth, never by a neighbouring size: see the
   [bitmap format matrix](#bitmap-format-matrix);
@@ -362,6 +364,29 @@ normalization boundary. Invalid UTF-8 or malformed SVG follows the existing type
 `FontDataFailure` contract, and SVG markup outside the safe subset returns
 `FontError.UnsupportedRepresentationProfile`.
 
+### SVG document placement
+
+As the OpenType specification defines it, the initial viewport of an SVG
+document is the em square of the face, and the `viewBox` of the root `svg`
+fits into it by its `preserveAspectRatio`: the nine alignments of SVG with
+`meet`, the default, or `slice`, or `none`. The root also accepts `version`
+and `xmlns:xlink`, and `width`/`height` lengths in user units or `px`, which
+declare a viewport that is then scaled to fill the em square. The placement is
+one `Transform` node wrapping each glyph's paint. The coordinates under it stay
+as authored, in document units, and an SVG-origin graph keeps the document's
+y-down axis: a consumer that renders y up flips it once, around the glyph
+origin. A placement that changes nothing emits no node. A placed document needs
+the `TRANSFORM` node kind, so a profile of schema 2 or later, and one transform
+in the profile's budget; a profile without either refuses it with a typed
+unsupported or limit error, never an unscaled glyph. A length in another unit
+than user units or `px`, or the `defer` keyword of `preserveAspectRatio`, is
+valid SVG that the subset does not read: unsupported, not malformed.
+`SvgOpenTypeReader.read`, `validateIndex` and `readGlyph` take the units per em
+of the face; malformed placement or shape data fails as
+`font.svg.invalid-units-per-em`, `font.svg.invalid-view-box`,
+`font.svg.invalid-preserve-aspect-ratio`, `font.svg.invalid-viewport` or
+`font.svg.invalid-shape`.
+
 ### Safe static SVG gradients
 
 The accepted paint-server subset consists of `defs` containing named
@@ -625,7 +650,7 @@ references fail before an asset is published, even when the referencing shape
 would later contribute no ink. Malformed or unsupported input never publishes
 a partial graph.
 
-The subset does not support `viewBox`, viewport-dependent user-space percentage
+The subset does not support viewport-dependent user-space percentage
 coordinates or defaults, `href`, `xlink:href`, radial `fr`, non-concentric radial focus,
 `objectBoundingBox` gradient fills on `path`, CSS or `style` attributes, SVG
 clipping beyond the exact single-child `userSpaceOnUse` subset above, masks,

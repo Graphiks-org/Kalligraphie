@@ -24,6 +24,7 @@ class SvgOpenTypeReaderTest {
             svgTable("<svg xmlns=\"http://www.w3.org/2000/svg\"><script/></svg>"),
             glyphCount = 2,
             profile = profile(),
+            unitsPerEm = 1000,
         )
 
         val failure = assertIs<FontOperationResult.Failure>(result)
@@ -39,6 +40,7 @@ class SvgOpenTypeReaderTest {
             ),
             glyphCount = 2,
             profile = profile(maxDepth = 2),
+            unitsPerEm = 1000,
         )
 
         val failure = assertIs<FontOperationResult.Failure>(result)
@@ -55,6 +57,7 @@ class SvgOpenTypeReaderTest {
             svgTable = table,
             glyphCount = 3,
             profile = profile(maxSourceBytes = table.size, maxSvgDocuments = 2),
+            unitsPerEm = 1000,
         )
 
         assertIs<FontError.ResourceLimitExceeded>(assertIs<FontOperationResult.Failure>(result).error)
@@ -68,6 +71,7 @@ class SvgOpenTypeReaderTest {
             svgTable = overlappingSvgTable(document),
             glyphCount = 3,
             profile = profile(maxSvgDocuments = 2, maxSvgTransformOperations = 1),
+            unitsPerEm = 1000,
         )
 
         assertIs<FontError.ResourceLimitExceeded>(assertIs<FontOperationResult.Failure>(result).error)
@@ -79,6 +83,7 @@ class SvgOpenTypeReaderTest {
             svgTable = ByteArray(10),
             glyphCount = 2,
             profile = profile(),
+            unitsPerEm = 1000,
         )
 
         assertIs<FontError.FontDataFailure>(assertIs<FontOperationResult.Failure>(result).error)
@@ -92,6 +97,7 @@ class SvgOpenTypeReaderTest {
             svgTable = table,
             glyphCount = 2,
             profile = profile(),
+            unitsPerEm = 1000,
         )
 
         assertIs<FontError.FontDataFailure>(assertIs<FontOperationResult.Failure>(result).error)
@@ -106,6 +112,7 @@ class SvgOpenTypeReaderTest {
             svgTable = table,
             glyphCount = 2,
             profile = profile(),
+            unitsPerEm = 1000,
         )
 
         assertIs<FontError.FontDataFailure>(assertIs<FontOperationResult.Failure>(result).error)
@@ -119,6 +126,7 @@ class SvgOpenTypeReaderTest {
             ),
             glyphCount = 2,
             profile = profile(),
+            unitsPerEm = 1000,
         )
 
         assertIs<FontError.FontDataFailure>(assertIs<FontOperationResult.Failure>(result).error)
@@ -130,6 +138,7 @@ class SvgOpenTypeReaderTest {
             svgTable("<svg xmlns=\"http://www.w3.org/2000/svg\" id=\"glyph1\"><path fill=\"#000000\" d=\"M0 0L1 0Z\"/></svg>"),
             glyphCount = 2,
             profile = profile(maxNodes = 1),
+            unitsPerEm = 1000,
         )
 
         assertIs<FontOperationResult.Success<SvgOpenTypeData>>(result)
@@ -146,6 +155,7 @@ class SvgOpenTypeReaderTest {
             ),
             glyphCount = 3,
             profile = profile(),
+            unitsPerEm = 1000,
             ),
         ).value
 
@@ -166,6 +176,7 @@ class SvgOpenTypeReaderTest {
             ),
             glyphCount = 3,
             profile = profile(),
+            unitsPerEm = 1000,
         )
 
         assertIs<FontError.FontDataFailure>(assertIs<FontOperationResult.Failure>(result).error)
@@ -180,6 +191,7 @@ class SvgOpenTypeReaderTest {
                 ),
                 glyphCount = 2,
                 profile = profile(),
+                unitsPerEm = 1000,
             ),
         ).value
 
@@ -200,6 +212,7 @@ class SvgOpenTypeReaderTest {
             ),
             glyphCount = 3,
             profile = profile(maxPaths = 1),
+            unitsPerEm = 1000,
         )
 
         assertIs<FontOperationResult.Success<SvgOpenTypeData>>(result)
@@ -237,44 +250,9 @@ class SvgOpenTypeReaderTest {
         document: String,
         firstGlyphId: Int = 1,
         lastGlyphId: Int = 1,
-    ): ByteArray {
-        val documentBytes = document.encodeToByteArray()
-        val documentListOffset = 10
-        val documentOffset = 14
-        return ByteArray(documentListOffset + documentOffset + documentBytes.size).also { table ->
-            table.writeUInt32(2, documentListOffset.toUInt())
-            table.writeUInt16(documentListOffset, 1)
-            val record = documentListOffset + 2
-            table.writeUInt16(record, firstGlyphId)
-            table.writeUInt16(record + 2, lastGlyphId)
-            table.writeUInt32(record + 4, documentOffset.toUInt())
-            table.writeUInt32(record + 8, documentBytes.size.toUInt())
-            documentBytes.copyInto(table, destinationOffset = documentListOffset + documentOffset)
-        }
-    }
+    ): ByteArray = svgTestTable(document, firstGlyphId, lastGlyphId)
 
-    private fun overlappingSvgTable(document: String): ByteArray {
-        val documentBytes = document.encodeToByteArray()
-        val documentListOffset = 10
-        val documentOffset = 26
-        return ByteArray(documentListOffset + documentOffset + documentBytes.size).also { table ->
-            table.writeUInt32(2, documentListOffset.toUInt())
-            table.writeUInt16(documentListOffset, 2)
-            repeat(2) { index ->
-                val record = documentListOffset + 2 + index * 12
-                table.writeUInt16(record, index + 1)
-                table.writeUInt16(record + 2, index + 1)
-                table.writeUInt32(record + 4, documentOffset.toUInt())
-                table.writeUInt32(record + 8, documentBytes.size.toUInt())
-            }
-            documentBytes.copyInto(table, destinationOffset = documentListOffset + documentOffset)
-        }
-    }
-}
-
-private fun ByteArray.writeUInt16(offset: Int, value: Int) {
-    this[offset] = (value ushr 8).toByte()
-    this[offset + 1] = value.toByte()
+    private fun overlappingSvgTable(document: String): ByteArray = svgOverlappingTestTable(document)
 }
 
 private fun ByteArray.writeUInt32(offset: Int, value: UInt) {

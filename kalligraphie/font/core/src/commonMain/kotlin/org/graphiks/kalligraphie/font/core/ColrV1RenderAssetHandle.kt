@@ -117,7 +117,7 @@ internal class ColrV1RenderAssetHandle(
 }
 
 /** Immutable bounded SVG bytes with coverage taken from an already validated complete index. */
-internal class ColrV1SvgSource(private val bytes: ByteArray, private val glyphCount: Int) {
+internal class ColrV1SvgSource(private val bytes: ByteArray, private val glyphCount: Int, private val unitsPerEm: Int) {
     private val glyphRanges: List<IntRange>
 
     init {
@@ -133,5 +133,5 @@ internal class ColrV1SvgSource(private val bytes: ByteArray, private val glyphCo
     fun covers(glyphId: GlyphId): Boolean = glyphRanges.any { glyphId.value in it }
 
     fun readGlyph(glyphId: GlyphId, profile: PaintGraphProfile): FontOperationResult<SvgGlyphPaint?> =
-        SvgOpenTypeReader.readGlyph(bytes, glyphCount, profile, glyphId)
+        SvgOpenTypeReader.readGlyph(bytes, glyphCount, profile, unitsPerEm, glyphId)
 }

@@ -833,6 +833,45 @@ class SvgInOpenTypeGlyphRepresentationTest {
     }
 
     @Test
+    fun aShapeTransformComposesTheClipLikeTheTransformOfItsGroup() {
+        val document = """
+            <svg xmlns="http://www.w3.org/2000/svg" id="glyph1">
+              <defs>
+                <clipPath id="cut" transform="scale(2 3)"><path d="M1 2 L4 2 L2 6 Z"/></clipPath>
+              </defs>
+              <path d="M1 2 L4 2 L2 9 Z" fill="#102030" clip-path="url(#cut)" transform="translate(10 20)"/>
+            </svg>
+        """.trimIndent()
+
+        val paint = assertIs<GlyphRepresentation.Paint>(
+            resolveSvgDocument(document, listOf(clipProfile())).representation,
+        ).paint
+
+        assertEquals(2, paint.nodes.size)
+        assertEquals(1, paint.rootNode)
+        assertEquals(
+            listOf(
+                GlyphPaintPathCommand.MoveTo(11.0, 22.0),
+                GlyphPaintPathCommand.LineTo(14.0, 22.0),
+                GlyphPaintPathCommand.LineTo(12.0, 29.0),
+                GlyphPaintPathCommand.Close,
+            ),
+            assertIs<GlyphPaintNode.Path>(paint.nodes[0]).path.commands,
+        )
+        val clip = assertIs<GlyphPaintNode.PathClip>(paint.nodes[1])
+        assertEquals(0, clip.paint)
+        assertEquals(
+            listOf(
+                GlyphPaintPathCommand.MoveTo(12.0, 26.0),
+                GlyphPaintPathCommand.LineTo(18.0, 26.0),
+                GlyphPaintPathCommand.LineTo(14.0, 38.0),
+                GlyphPaintPathCommand.Close,
+            ),
+            clip.path.commands,
+        )
+    }
+
+    @Test
     fun clipTransformSupportsEveryAuthoredTransformFormInListOrder() {
         val document = """
             <svg xmlns="http://www.w3.org/2000/svg" id="glyph1">
@@ -5040,6 +5079,100 @@ class SvgInOpenTypeGlyphRepresentationTest {
         }
     }
 
+    @Test
+    fun acceptsTheRootDeclarationOfTheSpecificationThroughTheFacade() {
+        val document = """
+            <svg id="glyph1" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+              <path d="M0 0L1 0L0 1Z" fill="#102030"/>
+            </svg>
+        """.trimIndent()
+
+        val representation = resolveSvgDocument(document, listOf(paintProfile())).representation
+
+        assertEquals(GlyphPaintOrigin.SVG, assertIs<GlyphRepresentation.Paint>(representation).paint.origin)
+    }
+
+    @Test
+    fun placesTheViewBoxInTheEmSquareOfTheFace() {
+        val document = """
+            <svg xmlns="http://www.w3.org/2000/svg" id="glyph1" viewBox="0 1000 1000 1000">
+              <rect x="100" y="570" width="200" height="430" fill="#102030"/>
+            </svg>
+        """.trimIndent()
+        val upem = fixtureUnitsPerEm()
+
+        val paint = assertIs<GlyphRepresentation.Paint>(resolveSvgDocument(document, listOf(placementProfile())).representation).paint
+
+        val transform = assertIs<GlyphPaintNode.Transform>(paint.nodes[paint.rootNode])
+        assertEquals(upem / 1000.0, transform.matrix.xx, 1e-6)
+        assertEquals(upem / 1000.0, transform.matrix.yy, 1e-6)
+        assertEquals(0.0, transform.matrix.dx, 1e-6)
+        assertEquals(-upem.toDouble(), transform.matrix.dy, 1e-6)
+        assertEquals(
+            listOf(
+                GlyphPaintPathCommand.MoveTo(100.0, 570.0), GlyphPaintPathCommand.LineTo(300.0, 570.0),
+                GlyphPaintPathCommand.LineTo(300.0, 1000.0), GlyphPaintPathCommand.LineTo(100.0, 1000.0), GlyphPaintPathCommand.Close,
+            ),
+            assertIs<GlyphPaintNode.Path>(paint.nodes[transform.paint]).path.commands,
+        )
+    }
+
+    @Test
+    fun placesTheSvgGlyphsOfAFaceThatAlsoCarriesColrV1() {
+        val placed = """
+            <svg xmlns="http://www.w3.org/2000/svg" id="glyph1" viewBox="0 1000 1000 1000">
+              <rect x="100" y="570" width="200" height="430" fill="#102030"/>
+            </svg>
+        """.trimIndent()
+        val malformedForGlyphZero = """<svg xmlns="http://www.w3.org/2000/svg"><g id="glyph0"><rect width="x" height="1"/></g></svg>"""
+        val upem = fixtureUnitsPerEm()
+        val font = sfntWithAdditionalTable(
+            source = sfntWithAdditionalTable(
+                source = sfntWithReplacedTable(
+                    fixtureBytes(),
+                    "SVG ",
+                    svgTableOf(listOf(0 to malformedForGlyphZero, 1 to placed)),
+                ),
+                tag = "COLR",
+                bytes = minimalColrV1Table(),
+            ),
+            tag = "CPAL",
+            bytes = minimalCpalTable(),
+        )
+        val catalog = success(Kalligraphie.embedded(font, FontSourceProvenance("Twemoji fixture with COLR v1, CPAL and SVG tables")))
+        val requirements = FontAccessRequirementsSnapshot.renderable(listOf(placementProfile()))
+        val face = success(catalog.resolveFace(catalog.faces.single().id, requirements))
+        val instance = success(face.instantiate(FontInstanceDescriptor(LayoutUnit(16f))))
+        val resolver = success(catalog.openAssetResolver())
+        try {
+            // The mixed COLR v1 route validates the index and reads a document only when its glyph is asked for:
+            // the malformed document of glyph 0 does not refuse the face.
+            val asset = success(instance.acquireRenderAsset(resolver, FontRenderVariantKey.default, requirements))
+            try {
+                val paint = assertIs<GlyphRepresentation.Paint>(success(asset.resolveGlyph(FontGlyphRequest(GlyphId(1))))).paint
+                assertEquals(GlyphPaintOrigin.SVG, paint.origin)
+                val transform = assertIs<GlyphPaintNode.Transform>(paint.nodes[paint.rootNode])
+                assertEquals(upem / 1000.0, transform.matrix.xx, 1e-6)
+                assertEquals(upem / 1000.0, transform.matrix.yy, 1e-6)
+                assertEquals(0.0, transform.matrix.dx, 1e-6)
+                assertEquals(-upem.toDouble(), transform.matrix.dy, 1e-6)
+                val glyphZero = assertIs<FontOperationResult.Failure>(asset.resolveGlyph(FontGlyphRequest(GlyphId(0))))
+                assertEquals("font.svg.invalid-rect", assertIs<FontError.FontDataFailure>(glyphZero.error).code)
+            } finally {
+                asset.close()
+            }
+        } finally {
+            resolver.close()
+        }
+    }
+
+    @Test
+    fun refusesAPlacedDocumentWhenTheProfileCannotCarryATransform() {
+        val document = """<svg xmlns="http://www.w3.org/2000/svg" id="glyph1" viewBox="0 1000 1000 1000"><rect width="200" height="430" fill="#102030"/></svg>"""
+
+        assertIs<FontError.UnsupportedRepresentationProfile>(acquireSvgFailure(document, paintProfile()))
+    }
+
     private fun paintProfile(
         maxSourceBytes: Int = 16 * 1024,
         maxPaintVisits: Int = 4,
@@ -5071,6 +5204,36 @@ class SvgInOpenTypeGlyphRepresentationTest {
             maxCompositeComponents = 1,
         ),
     )
+
+    /** `paintProfile()` plus the transform node kind and one transform: a placed SVG document. */
+    private fun placementProfile(): PaintGraphProfile = PaintGraphProfile(
+        schemaVersion = 2,
+        acceptedNodeKinds = listOf(GlyphPaintNodeKind.PATH, GlyphPaintNodeKind.GROUP, GlyphPaintNodeKind.TRANSFORM),
+        acceptedCompositionModes = listOf(org.graphiks.kalligraphie.api.GlyphPaintCompositionMode.SOURCE_OVER),
+        limits = PaintGraphLimits(
+            maxNodes = 4,
+            maxReferences = 4,
+            maxDepth = 2,
+            maxSourceBytes = 16 * 1024,
+            maxPaths = 2,
+            maxPaintVisits = 4,
+            maxSvgTransformOperations = 4_096,
+            maxTransforms = 1,
+        ),
+        outlineProfile = OutlineProfile(
+            maxBytes = 16 * 1024,
+            maxContours = 8,
+            maxPoints = 64,
+            maxCompositeDepth = 1,
+            maxCompositeComponents = 1,
+        ),
+    )
+
+    /** The units per em of the fixture face. */
+    private fun fixtureUnitsPerEm(): Int {
+        val catalog = success(Kalligraphie.embedded(fixtureBytes(), FontSourceProvenance("Twemoji fixture")))
+        return success(catalog.resolveFace(catalog.faces.single().id, FontAccessRequirementsSnapshot.layoutOnly())).metadata.unitsPerEm
+    }
 
     private fun clipProfile(
         schemaVersion: Int = 3,
@@ -5443,6 +5606,62 @@ class SvgInOpenTypeGlyphRepresentationTest {
             maxCompositeComponents = 256,
         ),
     )
+
+    /** An SVG table version 0 with one document record per entry of [documents], in glyph order. */
+    private fun svgTableOf(documents: List<Pair<Int, String>>): ByteArray {
+        val listOffset = 10
+        val payloadOffset = listOffset + 2 + documents.size * 12
+        val payloads = ArrayList<Triple<Int, ByteArray, Int>>(documents.size)
+        var payloadLength = 0
+        for ((glyph, document) in documents) {
+            val bytes = document.encodeToByteArray()
+            payloads += Triple(glyph, bytes, payloadLength)
+            payloadLength += bytes.size
+        }
+        return ByteArray(payloadOffset + payloadLength).also { table ->
+            writeUInt16(table, 0, 0)
+            writeUInt32(table, 2, listOffset.toUInt())
+            writeUInt32(table, 6, 0u) // reserved: zero in version 0, the count lives in the document list
+            writeUInt16(table, listOffset, documents.size)
+            payloads.forEachIndexed { index, (glyph, bytes, start) ->
+                val record = listOffset + 2 + index * 12
+                writeUInt16(table, record, glyph)
+                writeUInt16(table, record + 2, glyph)
+                writeUInt32(table, record + 4, (payloadOffset - listOffset + start).toUInt())
+                writeUInt32(table, record + 8, bytes.size.toUInt())
+                bytes.copyInto(table, payloadOffset + start)
+            }
+        }
+    }
+
+    /** A COLR version 1 table whose only base glyph, 0, paints `PaintGlyph` over `PaintSolid` of palette entry 0. */
+    private fun minimalColrV1Table(): ByteArray = ByteArray(55).also { table ->
+        writeUInt16(table, 0, 1)
+        writeUInt32(table, 14, 34u) // the base glyph list
+        writeUInt32(table, 34, 1u)
+        writeUInt16(table, 38, 0)
+        writeUInt32(table, 40, 10u) // the paint, from the start of the base glyph list
+        table[44] = 10 // PaintGlyph
+        table[47] = 6 // its paint, an offset of three bytes from the PaintGlyph: the solid that follows
+        writeUInt16(table, 48, 0)
+        table[50] = 2 // PaintSolid
+        writeUInt16(table, 51, 0)
+        writeUInt16(table, 53, 16_384) // alpha 1.0
+    }
+
+    /** A CPAL version 0 table with one palette of one opaque color, `#102030`. */
+    private fun minimalCpalTable(): ByteArray = ByteArray(18).also { table ->
+        writeUInt16(table, 0, 0)
+        writeUInt16(table, 2, 1)
+        writeUInt16(table, 4, 1)
+        writeUInt16(table, 6, 1)
+        writeUInt32(table, 8, 14u) // the color records, from the start of the table
+        writeUInt16(table, 12, 0)
+        table[14] = 0x30 // blue
+        table[15] = 0x20 // green
+        table[16] = 0x10 // red
+        table[17] = 0xFF.toByte() // alpha
+    }
 
     private fun fixtureBytes(): ByteArray =
         javaClass.getResourceAsStream("/fonts/twemoji-svginot-glyph5/TwitterColorEmoji-SVGinOT-15.1.0-glyph5.ttf.base64")
