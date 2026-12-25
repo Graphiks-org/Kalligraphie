@@ -138,25 +138,26 @@ class SvgOpenTypeUseTest {
 
     @Test
     fun unusedReusableElementsAreValidatedAndCharged() {
-        val root = """<svg $xlink id="glyph1"><defs>%s</defs><rect width="3" height="4" fill="#102030"/></svg>"""
+        // The definition of defs varies; a string template is common code, where String.format is not.
+        fun document(definition: String) = """<svg $xlink id="glyph1"><defs>$definition</defs><rect width="3" height="4" fill="#102030"/></svg>"""
 
-        svgSuccess(read(root.format("""<g id="base" transform="scale(2)"><rect width="3" height="4" fill="#00008b"/></g>"""), svgTestProfile(maxSvgTransformOperations = 1)))
+        svgSuccess(read(document("""<g id="base" transform="scale(2)"><rect width="3" height="4" fill="#00008b"/></g>"""), svgTestProfile(maxSvgTransformOperations = 1)))
         assertIs<FontError.ResourceLimitExceeded>(
             svgFailure(
                 read(
-                    root.format("""<g id="base" transform="scale(2)"><g transform="scale(3)"><rect width="3" height="4" fill="#00008b"/></g></g>"""),
+                    document("""<g id="base" transform="scale(2)"><g transform="scale(3)"><rect width="3" height="4" fill="#00008b"/></g></g>"""),
                     svgTestProfile(maxSvgTransformOperations = 1),
                 ),
             ),
         )
         assertEquals(
             "font.svg.invalid-transform",
-            assertIs<FontError.FontDataFailure>(svgFailure(read(root.format("""<g id="base" transform="scale("><rect width="3" height="4" fill="#00008b"/></g>""")))).code,
+            assertIs<FontError.FontDataFailure>(svgFailure(read(document("""<g id="base" transform="scale("><rect width="3" height="4" fill="#00008b"/></g>""")))).code,
         )
         // A shape of defs is validated, used or not.
         assertEquals(
             "font.svg.invalid-rect",
-            assertIs<FontError.FontDataFailure>(svgFailure(read(root.format("""<rect id="crooked" width="x" height="4" fill="#00008b"/>""")))).code,
+            assertIs<FontError.FontDataFailure>(svgFailure(read(document("""<rect id="crooked" width="x" height="4" fill="#00008b"/>""")))).code,
         )
         // Definitions that are never used are no paint graph: they do not count against the limits of one.
         val five = (1..5).joinToString("") { """<rect id="r$it" width="3" height="4" fill="#00008b"/>""" }
@@ -211,13 +212,14 @@ class SvgOpenTypeUseTest {
 
     @Test
     fun eachUseConsumesOneAuthoredTransformOperationAndTargetsMustPrecede() {
-        val root = """<svg $xlink id="glyph1"><defs><g id="base"><rect width="3" height="4" fill="#00008b"/></g></defs>%s</svg>"""
+        // What follows defs varies; a string template is common code, where String.format is not.
+        fun document(use: String) = """<svg $xlink id="glyph1"><defs><g id="base"><rect width="3" height="4" fill="#00008b"/></g></defs>$use</svg>"""
 
-        svgSuccess(read(root.format("""<use xlink:href="#base"/>"""), svgTestProfile(maxSvgTransformOperations = 1)))
+        svgSuccess(read(document("""<use xlink:href="#base"/>"""), svgTestProfile(maxSvgTransformOperations = 1)))
         assertIs<FontError.ResourceLimitExceeded>(
-            svgFailure(read(root.format("""<use xlink:href="#base"/><use xlink:href="#base" x="1"/>"""), svgTestProfile(maxSvgTransformOperations = 1))),
+            svgFailure(read(document("""<use xlink:href="#base"/><use xlink:href="#base" x="1"/>"""), svgTestProfile(maxSvgTransformOperations = 1))),
         )
-        assertIs<FontError.UnsupportedRepresentationProfile>(svgFailure(read(root.format("""<use xlink:href="#later"/>"""))))
+        assertIs<FontError.UnsupportedRepresentationProfile>(svgFailure(read(document("""<use xlink:href="#later"/>"""))))
         for (attributes in listOf(
             """xlink:href="#base" x="wide"""",
             """href="#base" xlink:href="#base"""",
@@ -228,14 +230,14 @@ class SvgOpenTypeUseTest {
         )) {
             assertEquals(
                 "font.svg.invalid-use",
-                assertIs<FontError.FontDataFailure>(svgFailure(read(root.format("""<use $attributes/>"""))), attributes).code,
+                assertIs<FontError.FontDataFailure>(svgFailure(read(document("""<use $attributes/>"""))), attributes).code,
                 attributes,
             )
         }
         // The transform of the use is charged like any authored transform, on top of the use's own unit.
-        svgSuccess(read(root.format("""<use xlink:href="#base" transform="scale(2)"/>"""), svgTestProfile(maxSvgTransformOperations = 2)))
+        svgSuccess(read(document("""<use xlink:href="#base" transform="scale(2)"/>"""), svgTestProfile(maxSvgTransformOperations = 2)))
         assertIs<FontError.ResourceLimitExceeded>(
-            svgFailure(read(root.format("""<use xlink:href="#base" transform="scale(2)"/>"""), svgTestProfile(maxSvgTransformOperations = 1))),
+            svgFailure(read(document("""<use xlink:href="#base" transform="scale(2)"/>"""), svgTestProfile(maxSvgTransformOperations = 1))),
         )
     }
 
