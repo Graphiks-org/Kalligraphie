@@ -1,5 +1,6 @@
 package org.graphiks.kalligraphie.font.sfnt
 
+import org.graphiks.kalligraphie.api.FontOperationResult
 import org.graphiks.kalligraphie.api.GlyphColor
 import kotlin.math.roundToInt
 
@@ -158,7 +159,8 @@ internal val SVG_COLOR_KEYWORDS: Map<String, GlyphColor> = mapOf(
  * Reads a color literal of the subset into an opaque color, or returns `null` when [value] is not one: `#RRGGBB`,
  * `#RGB` (each digit twice), one of the 147 keywords of SVG 1.1, ASCII case-insensitive, or `rgb()` of three
  * integers or three percentages separated by commas or whitespace, each rounded to nearest and clamped to
- * `0..255`. `rgba()`, an eight-digit hex, `currentColor` and `var()` are not literals: the caller treats them.
+ * `0..255`. `rgba()`, an eight-digit hex, `currentColor` and `var()` are not literals: [parseSvgPaintColor] reads the
+ * last two, the caller refuses the first two as out of the subset.
  */
 internal fun parseSvgColorLiteral(value: String): GlyphColor? {
     SVG_COLOR_KEYWORDS[value.asciiLowercase()]?.let { return it }
@@ -235,3 +237,57 @@ private fun clampComponent(value: Double): Int = when {
     value >= 255.0 -> 255
     else -> value.roundToInt()
 }
+
+/** The colors a document names at read time: the palette asked for, and the foreground. */
+internal class SvgColorSource(val palette: List<GlyphColor>, val foreground: GlyphColor)
+
+/**
+ * Reads the color of a `fill` or of a `stop-color`: a color literal, `currentColor` (ASCII case-insensitive: the
+ * foreground), or `var(--color<N>, fallback)` — entry `N` of the palette, unchanged, when the palette has it;
+ * otherwise the fallback, which is a color literal. The result holds `null` when [value] is not a color: the
+ * caller then reads a paint reference. A variable that names an entry the palette does not have, and gives no
+ * fallback, fails as `font.svg.unavailable-color`; a malformed variable fails as `font.svg.invalid-color`.
+ */
+internal fun parseSvgPaintColor(value: String, colors: SvgColorSource): FontOperationResult<GlyphColor?> {
+    if (value.asciiLowercase() == "currentcolor") return FontOperationResult.Success(colors.foreground)
+    if (!value.startsWith("var(", ignoreCase = true)) return FontOperationResult.Success(parseSvgColorLiteral(value))
+    if (!value.endsWith(')')) return svgInvalid("font.svg.invalid-color", "SVG color variable is malformed.")
+    val body = value.substring(4, value.length - 1)
+    val comma = topLevelComma(body)
+    val entry = paletteEntryIndex((if (comma < 0) body else body.substring(0, comma)).trimSvgWhitespace())
+        ?: return svgInvalid("font.svg.invalid-color", "SVG color variable is malformed.")
+    val paletteColor = colors.palette.getOrNull(entry)
+    if (comma < 0) {
+        // A missing entry is not a color the reader may invent: never black, never the first entry.
+        return paletteColor?.let { color -> FontOperationResult.Success(color) }
+            ?: svgInvalid("font.svg.unavailable-color", "SVG color variable names a palette entry that does not exist and gives no fallback.")
+    }
+    // The fallback is a color literal only: a nested variable, a function the subset does not read, anything
+    // else makes the variable malformed.
+    val fallback = parseSvgColorLiteral(body.substring(comma + 1).trimSvgWhitespace())
+        ?: return svgInvalid("font.svg.invalid-color", "SVG color variable gives no valid fallback color.")
+    return FontOperationResult.Success(paletteColor ?: fallback)
+}
+
+/** The index of the first comma of [body] that is outside every pair of parentheses, or `-1`. */
+private fun topLevelComma(body: String): Int {
+    var depth = 0
+    for (index in body.indices) {
+        when (body[index]) {
+            '(' -> depth += 1
+            ')' -> depth -= 1
+            ',' -> if (depth == 0) return index
+        }
+    }
+    return -1
+}
+
+/** The entry a variable names: `--color<N>`, `N` a decimal integer without a leading zero; `null` for any other name. */
+private fun paletteEntryIndex(name: String): Int? {
+    if (!name.startsWith("--color")) return null
+    val digits = name.substring(7)
+    if (digits.isEmpty() || digits.any { character -> character !in '0'..'9' } || (digits.length > 1 && digits.first() == '0')) return null
+    return digits.toIntOrNull()
+}
+
+private fun String.trimSvgWhitespace(): String = trim(' ', '\t', '\r', '\n')

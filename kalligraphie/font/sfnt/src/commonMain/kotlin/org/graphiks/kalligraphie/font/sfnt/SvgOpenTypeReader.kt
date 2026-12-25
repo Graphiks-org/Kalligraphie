@@ -143,7 +143,9 @@ public object SvgOpenTypeReader {
         glyphCount: Int,
         profile: PaintGraphProfile,
         unitsPerEm: Int,
-    ): FontOperationResult<SvgOpenTypeData> = readSelected(svgTable, glyphCount, profile, unitsPerEm, null)
+        palette: List<GlyphColor> = emptyList(),
+        foreground: GlyphColor = GlyphColor(0, 0, 0),
+    ): FontOperationResult<SvgOpenTypeData> = readSelected(svgTable, glyphCount, profile, unitsPerEm, palette, foreground, null)
 
     /**
      * Validates the complete bounded SVG source/index without normalizing glyph payloads.
@@ -156,7 +158,9 @@ public object SvgOpenTypeReader {
         glyphCount: Int,
         profile: PaintGraphProfile,
         unitsPerEm: Int,
-    ): FontOperationResult<Unit> = when (val result = readSelected(svgTable, glyphCount, profile, unitsPerEm, -1)) {
+        palette: List<GlyphColor> = emptyList(),
+        foreground: GlyphColor = GlyphColor(0, 0, 0),
+    ): FontOperationResult<Unit> = when (val result = readSelected(svgTable, glyphCount, profile, unitsPerEm, palette, foreground, -1)) {
         is FontOperationResult.Success -> FontOperationResult.Success(Unit, result.diagnostics)
         is FontOperationResult.Failure -> result
         is FontOperationResult.Cancelled -> result
@@ -175,7 +179,9 @@ public object SvgOpenTypeReader {
         profile: PaintGraphProfile,
         unitsPerEm: Int,
         glyphId: GlyphId,
-    ): FontOperationResult<SvgGlyphPaint?> = when (val result = readSelected(svgTable, glyphCount, profile, unitsPerEm, glyphId.value)) {
+        palette: List<GlyphColor> = emptyList(),
+        foreground: GlyphColor = GlyphColor(0, 0, 0),
+    ): FontOperationResult<SvgGlyphPaint?> = when (val result = readSelected(svgTable, glyphCount, profile, unitsPerEm, palette, foreground, glyphId.value)) {
         is FontOperationResult.Success -> FontOperationResult.Success(result.value.glyphPaint(glyphId), result.diagnostics)
         is FontOperationResult.Failure -> result
         is FontOperationResult.Cancelled -> result
@@ -186,6 +192,8 @@ public object SvgOpenTypeReader {
         glyphCount: Int,
         profile: PaintGraphProfile,
         unitsPerEm: Int,
+        palette: List<GlyphColor>,
+        foreground: GlyphColor,
         selectedGlyphId: Int?,
     ): FontOperationResult<SvgOpenTypeData> {
         if (glyphCount <= 0) return invalid("font.svg.invalid-glyph-count", "SVG glyph count must be positive.")
@@ -265,7 +273,7 @@ public object SvgOpenTypeReader {
             } catch (_: CharacterCodingException) {
                 return invalid("font.svg.invalid-utf8", "SVG document is not valid UTF-8.")
             }
-            val parsed = when (val result = SvgDocumentParser(profile, transformBudget, unitsPerEm).parse(xml)) {
+            val parsed = when (val result = SvgDocumentParser(profile, transformBudget, unitsPerEm, SvgColorSource(palette, foreground)).parse(xml)) {
                 is FontOperationResult.Success -> result.value
                 is FontOperationResult.Failure -> return result
                 is FontOperationResult.Cancelled -> return result
@@ -349,6 +357,7 @@ private class SvgDocumentParser(
     private val profile: PaintGraphProfile,
     private val transformBudget: SvgTransformBudget,
     private val unitsPerEm: Int,
+    private val colors: SvgColorSource,
 ) {
     private val glyphs = linkedMapOf<Int, SvgGlyphPaintBuilder>()
     /** How the root `viewBox` places the document in the em square; `null` when it changes nothing. */
@@ -784,8 +793,11 @@ private class SvgDocumentParser(
                     }
                     val rawOffset = parseSvgFraction(attributes.getOrElse("offset") { "0" })
                         ?: return invalid("font.svg.invalid-stop-offset", "SVG stop offset is invalid.")
-                    val color = parseColor(attributes.getOrElse("stop-color") { "#000000" })
-                        ?: return unsupported("SVG colors must be a hex triplet, a keyword or rgb().")
+                    val color = when (val parsed = parseSvgPaintColor(attributes.getOrElse("stop-color") { "#000000" }, colors)) {
+                        is FontOperationResult.Success -> parsed.value
+                        is FontOperationResult.Failure -> return parsed
+                        is FontOperationResult.Cancelled -> return parsed
+                    } ?: return unsupported("SVG colors must be a hex triplet, a keyword, rgb(), currentColor or var().")
                     val rawOpacity = parseSvgFraction(attributes.getOrElse("stop-opacity") { "1" })
                         ?: return invalid("font.svg.invalid-stop-opacity", "SVG stop opacity is invalid.")
                     pendingGradient?.addStop(rawOffset, color, rawOpacity)
@@ -856,10 +868,14 @@ private class SvgDocumentParser(
                     }
                     val fill = attributes["fill"] ?: "#000000"
                     if (fill == "none") continue
-                    val solid = parseColor(fill)
+                    val solid = when (val parsed = parseSvgPaintColor(fill, colors)) {
+                        is FontOperationResult.Success -> parsed.value
+                        is FontOperationResult.Failure -> return parsed
+                        is FontOperationResult.Cancelled -> return parsed
+                    }
                     val gradient = if (solid == null) {
                         val reference = parseLocalPaintReference(fill)
-                            ?: return unsupported("SVG colors must be a hex triplet, a keyword or rgb().")
+                            ?: return unsupported("SVG colors must be a hex triplet, a keyword, rgb(), currentColor or var().")
                         gradients[reference]
                             ?: return unsupported("SVG path gradient references must resolve to a preceding local definition.")
                     } else {
@@ -1169,10 +1185,14 @@ private class SvgDocumentParser(
             }
         }
         if (fill == "none") return FontOperationResult.Success(Unit)
-        val solid = parseColor(fill)
+        val solid = when (val parsed = parseSvgPaintColor(fill, colors)) {
+            is FontOperationResult.Success -> parsed.value
+            is FontOperationResult.Failure -> return parsed
+            is FontOperationResult.Cancelled -> return parsed
+        }
         val gradient = if (solid == null) {
             val reference = parseLocalPaintReference(fill)
-                ?: return unsupported("SVG colors must be a hex triplet, a keyword or rgb().")
+                ?: return unsupported("SVG colors must be a hex triplet, a keyword, rgb(), currentColor or var().")
             gradients[reference]
                 ?: return unsupported("SVG $shapes gradient references must resolve to a preceding local definition.")
         } else {
@@ -2972,8 +2992,6 @@ private fun String.isSvgDefinitionId(): Boolean =
     isNotEmpty() &&
         (first().isLetter() || first() == '_') &&
         drop(1).all { character -> character.isLetterOrDigit() || character in setOf('_', '-', '.') }
-
-private fun parseColor(value: String): GlyphColor? = parseSvgColorLiteral(value)
 
 private fun parseGlyphTargetId(value: String): Int? {
     val suffix = value.removePrefix("glyph")

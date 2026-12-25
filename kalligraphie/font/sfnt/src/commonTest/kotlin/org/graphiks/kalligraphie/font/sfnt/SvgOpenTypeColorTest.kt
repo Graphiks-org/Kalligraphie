@@ -61,6 +61,46 @@ class SvgOpenTypeColorTest {
     }
 
     @Test
+    fun currentColorAndPaletteVariablesResolveAtReadTime() {
+        fun read(fill: String, palette: List<GlyphColor> = emptyList(), foreground: GlyphColor = GlyphColor(0, 0, 0)) =
+            SvgOpenTypeReader.read(
+                svgTestTable(document(fill)), glyphCount = 2, profile = svgTestProfile(), unitsPerEm = 1000, palette = palette, foreground = foreground,
+            )
+        fun painted(fill: String, palette: List<GlyphColor> = emptyList(), foreground: GlyphColor = GlyphColor(0, 0, 0)): GlyphColor =
+            assertIs<GlyphPaintNode.Path>(assertIs<SvgGlyphPaint.Paint>(svgSuccess(read(fill, palette, foreground)).glyphPaint(GlyphId(1))).paint.nodes[0]).color
+
+        assertEquals(GlyphColor(0, 255, 0), painted("currentColor", foreground = GlyphColor(0, 255, 0)))
+        assertEquals(GlyphColor(0, 255, 0), painted("CURRENTCOLOR", foreground = GlyphColor(0, 255, 0)))
+        assertEquals(GlyphColor(0, 0, 0), painted("currentColor"))
+        assertEquals(GlyphColor(0x80, 0, 0x80), painted("var(--color0, darkblue)", palette = listOf(GlyphColor(0x80, 0, 0x80))))
+        assertEquals(GlyphColor(0, 0, 0x8B), painted("var(--color0,darkblue)"))
+        assertEquals(GlyphColor(0, 255, 0), painted("var(--color0, yellow)", palette = listOf(GlyphColor(0, 255, 0))))
+        // A palette entry keeps its alpha in its color.
+        assertEquals(GlyphColor(0, 255, 0, 128), painted("var(--color2)", palette = listOf(GlyphColor(1, 1, 1), GlyphColor(2, 2, 2), GlyphColor(0, 255, 0, 128))))
+        assertEquals(GlyphColor(0, 170, 179), painted("VAR( --color1 , rgb(0, 170, 179) )"))
+        assertEquals(GlyphColor(255, 0, 128), painted("var(--color9, rgb(100%,0%,50%))"))
+        assertEquals(GlyphColor(0, 0, 0x8B), painted("var(--color0, darkblue)", palette = emptyList(), foreground = GlyphColor(0, 255, 0)))
+        for ((code, value) in listOf(
+            "font.svg.unavailable-color" to "var(--color5)",
+            "font.svg.invalid-color" to "var(--color0, rgb(0, 0, 0, 0.5))",
+            "font.svg.invalid-color" to "var(--color0, rgb(1, 2, 3)",
+            "font.svg.invalid-color" to "var(--color0, var(--color1))",
+            "font.svg.invalid-color" to "var(--color0, #12)",
+            "font.svg.invalid-color" to "var(--couleur0)",
+            "font.svg.invalid-color" to "var(--color01)",
+            "font.svg.invalid-color" to "var(--color)",
+            "font.svg.invalid-color" to "var(--color0",
+            "font.svg.invalid-color" to "var()",
+            "font.svg.invalid-color" to "var(--color0,)",
+            "font.svg.invalid-color" to "var(--color0, currentColor)",
+        )) {
+            assertEquals(code, assertIs<FontError.FontDataFailure>(svgFailure(read(value))).code, value)
+        }
+        // An entry the palette does not have, with no fallback, is unavailable whatever the palette holds.
+        assertEquals("font.svg.unavailable-color", assertIs<FontError.FontDataFailure>(svgFailure(read("var(--color1)", palette = listOf(GlyphColor(1, 1, 1))))).code)
+    }
+
+    @Test
     fun keywordsShortHexAndRgbPaintShapes() {
         assertEquals(GlyphColor(0, 0, 0x8B), paintedColor("darkblue"))
         assertEquals(GlyphColor(0, 0, 170), paintedColor("#00a"))
