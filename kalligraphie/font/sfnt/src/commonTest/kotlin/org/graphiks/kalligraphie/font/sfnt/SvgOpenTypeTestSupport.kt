@@ -80,6 +80,7 @@ internal fun svgFailure(result: FontOperationResult<*>): FontError =
  * the paths of the subset.
  */
 internal fun svgTestProfile(
+    schemaVersion: Int = 1,
     nodeKinds: List<GlyphPaintNodeKind> = listOf(GlyphPaintNodeKind.PATH),
     maxDepth: Int = 8,
     maxNodes: Int = 16,
@@ -90,6 +91,7 @@ internal fun svgTestProfile(
     maxPoints: Int = 256,
     maxContours: Int = 32,
 ): PaintGraphProfile = PaintGraphProfile(
+    schemaVersion = schemaVersion,
     acceptedNodeKinds = nodeKinds,
     acceptedCompositionModes = listOf(GlyphPaintCompositionMode.SOURCE_OVER),
     limits = PaintGraphLimits(

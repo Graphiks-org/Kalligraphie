@@ -5053,6 +5053,38 @@ class SvgInOpenTypeGlyphRepresentationTest {
         assertEquals(GlyphPaintOrigin.SVG, assertIs<GlyphRepresentation.Paint>(representation).paint.origin)
     }
 
+    @Test
+    fun placesTheViewBoxInTheEmSquareOfTheFace() {
+        val document = """
+            <svg xmlns="http://www.w3.org/2000/svg" id="glyph1" viewBox="0 1000 1000 1000">
+              <rect x="100" y="570" width="200" height="430" fill="#102030"/>
+            </svg>
+        """.trimIndent()
+        val upem = fixtureUnitsPerEm()
+
+        val paint = assertIs<GlyphRepresentation.Paint>(resolveSvgDocument(document, listOf(placementProfile())).representation).paint
+
+        val transform = assertIs<GlyphPaintNode.Transform>(paint.nodes[paint.rootNode])
+        assertEquals(upem / 1000.0, transform.matrix.xx, 1e-6)
+        assertEquals(upem / 1000.0, transform.matrix.yy, 1e-6)
+        assertEquals(0.0, transform.matrix.dx, 1e-6)
+        assertEquals(-upem.toDouble(), transform.matrix.dy, 1e-6)
+        assertEquals(
+            listOf(
+                GlyphPaintPathCommand.MoveTo(100.0, 570.0), GlyphPaintPathCommand.LineTo(300.0, 570.0),
+                GlyphPaintPathCommand.LineTo(300.0, 1000.0), GlyphPaintPathCommand.LineTo(100.0, 1000.0), GlyphPaintPathCommand.Close,
+            ),
+            assertIs<GlyphPaintNode.Path>(paint.nodes[transform.paint]).path.commands,
+        )
+    }
+
+    @Test
+    fun refusesAPlacedDocumentWhenTheProfileCannotCarryATransform() {
+        val document = """<svg xmlns="http://www.w3.org/2000/svg" id="glyph1" viewBox="0 1000 1000 1000"><rect width="200" height="430" fill="#102030"/></svg>"""
+
+        assertIs<FontError.UnsupportedRepresentationProfile>(acquireSvgFailure(document, paintProfile()))
+    }
+
     private fun paintProfile(
         maxSourceBytes: Int = 16 * 1024,
         maxPaintVisits: Int = 4,
@@ -5084,6 +5116,36 @@ class SvgInOpenTypeGlyphRepresentationTest {
             maxCompositeComponents = 1,
         ),
     )
+
+    /** `paintProfile()` plus the transform node kind and one transform: a placed SVG document. */
+    private fun placementProfile(): PaintGraphProfile = PaintGraphProfile(
+        schemaVersion = 2,
+        acceptedNodeKinds = listOf(GlyphPaintNodeKind.PATH, GlyphPaintNodeKind.GROUP, GlyphPaintNodeKind.TRANSFORM),
+        acceptedCompositionModes = listOf(org.graphiks.kalligraphie.api.GlyphPaintCompositionMode.SOURCE_OVER),
+        limits = PaintGraphLimits(
+            maxNodes = 4,
+            maxReferences = 4,
+            maxDepth = 2,
+            maxSourceBytes = 16 * 1024,
+            maxPaths = 2,
+            maxPaintVisits = 4,
+            maxSvgTransformOperations = 4_096,
+            maxTransforms = 1,
+        ),
+        outlineProfile = OutlineProfile(
+            maxBytes = 16 * 1024,
+            maxContours = 8,
+            maxPoints = 64,
+            maxCompositeDepth = 1,
+            maxCompositeComponents = 1,
+        ),
+    )
+
+    /** The units per em of the fixture face. */
+    private fun fixtureUnitsPerEm(): Int {
+        val catalog = success(Kalligraphie.embedded(fixtureBytes(), FontSourceProvenance("Twemoji fixture")))
+        return success(catalog.resolveFace(catalog.faces.single().id, FontAccessRequirementsSnapshot.layoutOnly())).metadata.unitsPerEm
+    }
 
     private fun clipProfile(
         schemaVersion: Int = 3,

@@ -248,7 +248,7 @@ public object SvgOpenTypeReader {
             } catch (_: CharacterCodingException) {
                 return invalid("font.svg.invalid-utf8", "SVG document is not valid UTF-8.")
             }
-            val parsed = when (val result = SvgDocumentParser(profile, transformBudget).parse(xml)) {
+            val parsed = when (val result = SvgDocumentParser(profile, transformBudget, unitsPerEm).parse(xml)) {
                 is FontOperationResult.Success -> result.value
                 is FontOperationResult.Failure -> return result
                 is FontOperationResult.Cancelled -> return result
@@ -331,8 +331,11 @@ private data class ParsedSvgDocument(
 private class SvgDocumentParser(
     private val profile: PaintGraphProfile,
     private val transformBudget: SvgTransformBudget,
+    private val unitsPerEm: Int,
 ) {
     private val glyphs = linkedMapOf<Int, SvgGlyphPaintBuilder>()
+    /** How the root `viewBox` places the document in the em square; `null` when it changes nothing. */
+    private var placement: AffineTransform? = null
     private val unassignedPaint = SvgGlyphPaintBuilder()
     private val gradients = linkedMapOf<String, SvgGradient>()
     private val clipPaths = linkedMapOf<String, SvgClipPath>()
@@ -392,13 +395,16 @@ private class SvgDocumentParser(
                         return unsupported("Only one non-empty root svg element with declared attributes is supported.")
                     }
                     if (attributes.keys.any { key -> key !in SVG_ATTRIBUTES }) {
-                        return unsupported("SVG root attributes other than xmlns, xmlns:xlink, version and id are not supported.")
+                        return unsupported("SVG root attributes other than xmlns, xmlns:xlink, version, id and viewBox are not supported.")
                     }
                     if (attributes["xmlns"] != SVG_NAMESPACE) return unsupported("SVG root must declare the SVG namespace.")
                     attributes["xmlns:xlink"]?.let { declared ->
                         if (declared != XLINK_NAMESPACE) {
                             return unsupported("SVG root must declare the XLink namespace, http://www.w3.org/1999/xlink.")
                         }
+                    }
+                    attributes["viewBox"]?.let { value ->
+                        place(value)?.let { failure -> return failure }
                     }
                     val id = attributes["id"]
                     val targetGlyphId = id?.let(::parseGlyphTargetId)
@@ -1005,10 +1011,32 @@ private class SvgDocumentParser(
         if (!rootSeen || stack.isNotEmpty()) return invalid("font.svg.unclosed-element", "SVG root or group element is not closed.")
         val glyphPaints = linkedMapOf<Int, SvgGlyphPaint>()
         glyphs.forEach { (glyphId, target) ->
-            val paint = target.paint(profile) ?: return unsupported("SVG paint graph exceeds the selected profile.")
-            glyphPaints[glyphId] = paint
+            when (val result = target.paint(profile, placement)) {
+                is FontOperationResult.Success -> glyphPaints[glyphId] = result.value
+                is FontOperationResult.Failure -> return result
+                is FontOperationResult.Cancelled -> return result
+            }
         }
         return FontOperationResult.Success(ParsedSvgDocument(glyphPaints))
+    }
+
+    /** Reads the root `viewBox` and keeps its placement; `null`, or the failure it failed with. */
+    private fun place(value: String): FontOperationResult.Failure? {
+        val viewBox = when (val result = parseSvgViewBox(value)) {
+            is FontOperationResult.Success -> result.value
+            is FontOperationResult.Failure -> return result
+            is FontOperationResult.Cancelled -> return null
+        }
+        return when (val result = svgRootPlacement(viewBox, unitsPerEm)) {
+            is FontOperationResult.Success -> {
+                val placed = result.value
+                placement = AffineTransform.matrix(placed.scale, 0.0, 0.0, placed.scale, placed.dx, placed.dy)
+                    .takeUnless { it.isIdentity }
+                null
+            }
+            is FontOperationResult.Failure -> return result
+            is FontOperationResult.Cancelled -> null
+        }
     }
 
     private fun registerGlyphTarget(glyphId: Int): Boolean {
@@ -1652,18 +1680,49 @@ private class SvgGlyphPaintBuilder {
         return null
     }
 
-    fun paint(profile: PaintGraphProfile): SvgGlyphPaint? {
-        if (roots.isEmpty()) return SvgGlyphPaint.Empty
-        val completeNodes = ArrayList<GlyphPaintNode>(nodes.size + 1)
+    /**
+     * Completes the glyph's graph, with the document's [placement] wrapping it when the root `viewBox` moves it.
+     * The completed graph is checked against the limits of [profile] before it is built: an exceeded limit is a
+     * typed limit failure, a profile that cannot carry the placement node a typed unsupported one.
+     */
+    fun paint(profile: PaintGraphProfile, placement: AffineTransform?): FontOperationResult<SvgGlyphPaint> {
+        if (roots.isEmpty()) return FontOperationResult.Success(SvgGlyphPaint.Empty)
+        val grouped = roots.size > 1
+        val placementNodes = if (placement == null) 0 else 1
+        if (placement != null && GlyphPaintNodeKind.TRANSFORM !in profile.acceptedNodeKinds) {
+            return unsupported("The selected paint profile cannot place the SVG document in the em square.")
+        }
+        val nodesAfterCompletion = nodes.size + (if (grouped) 1 else 0) + placementNodes
+        val referencesAfterCompletion = internalReferences + (if (grouped) roots.size else 0) + placementNodes
+        val depthAfterCompletion = maxOf(deepestRoot, 1) + (if (grouped) 1 else 0) + placementNodes
+        val limits = profile.limits
+        if (
+            nodesAfterCompletion > limits.maxNodes ||
+            referencesAfterCompletion > limits.maxReferences ||
+            depthAfterCompletion > limits.maxDepth ||
+            (profile.schemaVersion >= 2 && nodesAfterCompletion > limits.maxPaintVisits) ||
+            transformCount + placementNodes > limits.maxTransforms
+        ) {
+            return limit("SVG generated paint-graph limit exceeded.")
+        }
+        val completeNodes = ArrayList<GlyphPaintNode>(nodes.size + 1 + placementNodes)
         completeNodes += nodes
-        val rootNode = if (roots.size == 1) {
+        var rootNode = if (roots.size == 1) {
             roots.single()
         } else {
             completeNodes += GlyphPaintNode.Group(roots, GlyphPaintCompositionMode.SOURCE_OVER)
             completeNodes.lastIndex
         }
+        if (placement != null) {
+            completeNodes += GlyphPaintNode.Transform(paint = rootNode, matrix = placement.toGlyphAffineTransform())
+            rootNode = completeNodes.lastIndex
+        }
         val paint = GlyphPaintIR(profile.schemaVersion, rootNode, completeNodes, origin = GlyphPaintOrigin.SVG)
-        return if (profile.accepts(paint)) SvgGlyphPaint.Paint(paint) else null
+        return if (profile.accepts(paint)) {
+            FontOperationResult.Success(SvgGlyphPaint.Paint(paint))
+        } else {
+            unsupported("SVG paint graph exceeds the selected profile.")
+        }
     }
 
     private fun pathLimitFailure(path: GlyphPaintPath, profile: PaintGraphProfile): FontOperationResult.Failure? =
@@ -2033,6 +2092,20 @@ private fun RawPathCommand.materialize(transform: AffineTransform): GlyphPaintPa
     RawPathCommand.Close -> GlyphPaintPathCommand.Close
 }
 
+/**
+ * Reads exactly [count] numbers with the path-data grammar, separated by whitespace and/or commas, and nothing
+ * after them; `null` when the value does not hold them.
+ */
+internal fun readSvgNumberList(value: String, count: Int): DoubleArray? {
+    val cursor = SvgNumberCursor(value)
+    val numbers = DoubleArray(count)
+    for (index in 0 until count) {
+        numbers[index] = cursor.number() ?: return null
+    }
+    if (cursor.hasRemaining()) return null
+    return numbers
+}
+
 private class SvgNumberCursor(
     private val source: String,
 ) {
@@ -2253,6 +2326,8 @@ private data class AffineTransform(
     }
 
     fun apply(point: Point): Point = Point(a * point.x + c * point.y + e, b * point.x + d * point.y + f)
+
+    val isIdentity: Boolean get() = a == 1.0 && b == 0.0 && c == 0.0 && d == 1.0 && e == 0.0 && f == 0.0
 
     val preservesArea: Boolean
         get() = determinantOrientation != DeterminantOrientation.SINGULAR
@@ -2651,7 +2726,7 @@ private const val DOCUMENT_LIST_HEADER_LENGTH: Int = 2
 private const val DOCUMENT_RECORD_LENGTH: Int = 12
 private const val SVG_NAMESPACE: String = "http://www.w3.org/2000/svg"
 private const val XLINK_NAMESPACE: String = "http://www.w3.org/1999/xlink"
-private val SVG_ATTRIBUTES: Set<String> = setOf("xmlns", "xmlns:xlink", "version", "id")
+private val SVG_ATTRIBUTES: Set<String> = setOf("xmlns", "xmlns:xlink", "version", "id", "viewBox")
 private val GROUP_ATTRIBUTES: Set<String> = setOf("transform", "id")
 private val PATH_ATTRIBUTES: Set<String> = setOf("d", "fill", "fill-opacity", "clip-path")
 private val RECT_ATTRIBUTES: Set<String> = setOf("x", "y", "width", "height", "fill", "fill-opacity", "clip-path")
