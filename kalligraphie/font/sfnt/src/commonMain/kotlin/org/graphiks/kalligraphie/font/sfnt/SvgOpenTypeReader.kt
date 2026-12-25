@@ -413,6 +413,14 @@ private class SvgDocumentParser(
             val content = if (selfClosing) token.dropLast(1).trimEnd() else token
             val nameEnd = content.indexOfFirst { character -> character.isWhitespace() }.let { index -> if (index < 0) content.length else index }
             val name = content.substring(0, nameEnd)
+            if (name in SKIPPED_ELEMENTS) {
+                // Nothing of a document-level element is read: from its start tag to its matching end tag,
+                // nested elements of the same name counted, the source is skipped.
+                if (!selfClosing) {
+                    cursor = skipElement(xml, endTag + 1, name) ?: return invalid("font.svg.truncated-xml", "SVG markup is truncated.")
+                }
+                continue
+            }
             val attributes = parseAttributes(content.substring(nameEnd))
                 ?: return invalid("font.svg.invalid-attribute", "SVG attributes must be quoted and unique.")
             when (name) {
@@ -1078,6 +1086,16 @@ private class SvgDocumentParser(
                         rectangle = SvgRectangle(x, y, width, height),
                         element = stack.last().copy(transform = effective),
                     ).failureOrNull()?.let { failure -> return failure }
+                }
+
+                "image" -> {
+                    if (
+                        stack.lastOrNull()?.name !in IMAGE_CONTAINER_ELEMENTS ||
+                        !selfClosing ||
+                        attributes.keys.any { key -> key !in IMAGE_ATTRIBUTES }
+                    ) {
+                        return unsupported("Only self-closing images with href, x, y, width, height, preserveAspectRatio, transform and id are supported.")
+                    }
                 }
 
                 else -> return unsupported("SVG element $name is not supported.")
@@ -2860,6 +2878,33 @@ private fun parseAttributes(source: String): Map<String, String>? {
     return attributes
 }
 
+/**
+ * The position right after the end tag that closes the element named [name] and opened before [from], nested
+ * elements of the same name counted; `null` when it never closes.
+ */
+private fun skipElement(xml: String, from: Int, name: String): Int? {
+    var depth = 1
+    var cursor = from
+    while (cursor < xml.length) {
+        val start = xml.indexOf('<', cursor)
+            ?: return null
+        val end = xml.findTagEnd(start + 1) ?: return null
+        val token = xml.substring(start + 1, end).trim()
+        if (token.startsWith('/')) {
+            if (token.drop(1).trim() == name) {
+                depth -= 1
+                if (depth == 0) return end + 1
+            }
+        } else {
+            val inner = if (token.endsWith('/')) token.dropLast(1).trimEnd() else token
+            val nameEnd = inner.indexOfFirst { character -> character.isWhitespace() }.let { index -> if (index < 0) inner.length else index }
+            if (inner.substring(0, nameEnd) == name) depth += 1
+        }
+        cursor = end + 1
+    }
+    return null
+}
+
 private fun String.findTagEnd(start: Int): Int? {
     var quote: Char? = null
     for (index in start until length) {
@@ -3060,6 +3105,12 @@ private val STOP_ATTRIBUTES: Set<String> = setOf("offset", "stop-color", "stop-o
 private val GRADIENT_ELEMENTS: Set<String> = setOf("linearGradient", "radialGradient")
 private val CONTAINER_ELEMENTS: Set<String> = setOf("svg", "g", "defs", "clipPath") + GRADIENT_ELEMENTS
 private val PAINT_CONTAINER_ELEMENTS: Set<String> = setOf("svg", "g")
+/** An image is accepted wherever a shape is, and inside `defs`: nothing of it is read. */
+private val IMAGE_CONTAINER_ELEMENTS: Set<String> = PAINT_CONTAINER_ELEMENTS + "defs"
+private val IMAGE_ATTRIBUTES: Set<String> =
+    setOf("href", "xlink:href", "x", "y", "width", "height", "preserveAspectRatio", "transform", "id")
+/** The elements of SVG that describe a document: their source is skipped, nothing of it is read. */
+private val SKIPPED_ELEMENTS: Set<String> = setOf("title", "desc", "metadata")
 private const val DOUBLE_SIGNIFICAND_BITS: Int = 52
 private const val DOUBLE_EXPONENT_BIAS: Int = 1023
 private const val DOUBLE_SUBNORMAL_EXPONENT: Int = -1074

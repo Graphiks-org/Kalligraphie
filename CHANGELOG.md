@@ -131,6 +131,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The documentation site now embeds the API reference for the Kalligraphie modules.
 
 ### Added
+- `:kalligraphie:font:sfnt` accepts `image` in SVG-in-OpenType documents without painting it, and skips `title`,
+  `desc` and `metadata`, as the OpenType specification lets implementations do.
 - `:kalligraphie:font:core` hands the requested palette (overrides included) and the foreground color to the SVG
   route, so an SVG-only paint asset accepts every render variant instead of the default one alone; a palette the
   font does not have is refused at acquisition.
