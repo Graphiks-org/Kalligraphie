@@ -131,6 +131,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The documentation site now embeds the API reference for the Kalligraphie modules.
 
 ### Added
+- `:kalligraphie:font:sfnt` accepts `use` in SVG-in-OpenType documents, replaying a preceding identified element
+  with its `x`, `y` and `transform`. Each `use` counts as one authored transform operation and the bytes it replays
+  are charged to the decoded-byte limit; at most 64 expansions nest; a circular chain is invalid data
+  (`font.svg.circular-use`), a malformed one too (`font.svg.invalid-use`).
+- `:kalligraphie:font:sfnt` accepts identifiers on groups and shapes of SVG-in-OpenType documents, and identified
+  groups and shapes as children of `defs`: validated there, painted only through a glyph target or a `use`.
+- `:kalligraphie:font:sfnt` accepts `image` in SVG-in-OpenType documents without painting it, and skips `title`,
+  `desc` and `metadata`, as the OpenType specification lets implementations do.
+- `:kalligraphie:font:core` hands the requested palette (overrides included) and the foreground color to the SVG
+  route, so an SVG-only paint asset accepts every render variant instead of the default one alone; a palette the
+  font does not have is refused at acquisition.
+- `SvgOpenTypeReader.read`, `validateIndex` and `readGlyph` take the effective palette and the foreground color
+  (trailing defaulted parameters) and resolve `currentColor` and `var(--colorN, fallback)` in `fill` and
+  `stop-color` of SVG-in-OpenType documents; the fallback of a variable may be `currentColor`. A palette entry keeps
+  its alpha in its color, as a COLR v1 solid does.
+- `:kalligraphie:font:sfnt` accepts the 147 SVG 1.1 color keywords, three-digit hex and `rgb()` in SVG-in-OpenType
+  documents, as the OpenType specification requires; `rgba()` and eight-digit hex stay unsupported, as it forbids.
 - SVG-in-OpenType documents are placed in the em square in `:kalligraphie:font:sfnt`: the root `svg` accepts
   `version` and `xmlns:xlink`, and its `viewBox`, `width`, `height` and `preserveAspectRatio` give one
   `GlyphPaintNode.Transform` that wraps each glyph's paint, in document units (y down). The basic shapes

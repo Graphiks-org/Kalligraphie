@@ -42,8 +42,10 @@ Le périmètre fonctionnel supporté est volontairement étroit :
   `circle` (cercle) et `ellipse` (`line`, une droite, est validée et ne peint
   rien) ; et sous-ensemble statique
   `defs` (définitions), `linearGradient` (gradient linéaire), `radialGradient`
-  (gradient radial) et `stop` (arrêt de couleur). Les chemins et formes
-  acceptent un remplissage `#RRGGBB` ou `fill="none"`, avec un `fill-opacity`
+  (gradient radial) et `stop` (arrêt de couleur) ; un `use` (référence) qui
+  rejoue un groupe ou une forme identifié et antérieur ; une `image` (image),
+  acceptée et non peinte. Les chemins et formes acceptent une couleur du
+  sous-ensemble ou `fill="none"`, avec un `fill-opacity`
   facultatif, et peuvent référencer un gradient linéaire ou radial concentrique
   local antérieur dans les espaces de coordonnées décrits plus bas. Ils peuvent
   aussi référencer un `clipPath` (définition de découpe) borné en
@@ -429,13 +431,24 @@ avec `font.svg.invalid-units-per-em`, `font.svg.invalid-view-box`,
 `font.svg.invalid-preserve-aspect-ratio`, `font.svg.invalid-viewport` ou
 `font.svg.invalid-shape`.
 
+### Couleurs et références SVG
+
+Un `fill` (remplissage) ou un `stop-color` (couleur d’arrêt) est l’une de : `#RRGGBB` ou `#RGB` ; l’un des 147 noms de couleur de SVG 1.1, sans distinction de casse ; `rgb()` de trois entiers ou de trois pourcentages, chacun ramené à `0..255` ; `currentColor`, qui prend la couleur de premier plan de la variante de rendu, le noir par défaut ; ou `var(--colorN, repli)`, qui prend l’entrée `N` de la palette demandée par la variante, surcharges comprises, et sinon son repli, une couleur des trois premières formes ou `currentColor`. `rgba()` et l’hexadécimal à huit chiffres sont du SVG valide que le sous-ensemble ne lit pas : non pris en charge, comme la spécification OpenType l’interdit. Une variable `var()` qui nomme une entrée que la palette n’a pas, sans repli, est une donnée mal formée (`font.svg.unavailable-color`), jamais le noir et jamais une autre entrée ; une variable mal formée échoue avec `font.svg.invalid-color`. Une entrée de palette garde son alpha dans sa couleur, comme un aplat COLR v1 : un consommateur multiplie l’alpha de la couleur et l’opacité.
+
+Une police sans table `CPAL ` n’a pas de palette : ses variables lisent leur repli. Un actif de peinture SVG seul accepte toute variante de rendu ; une variante qui demande une palette que la police n’a pas est refusée à l’acquisition.
+
+Un élément identifié — un `g`, une forme peinte ou un `use` qui porte un `id` — peut se trouver dans `defs`, où il est validé mais peint seulement à travers une cible de glyphe ou un `use`. Un `use` référence, par `href` ou `xlink:href`, un élément identifié qui le précède dans le document, et le rejoue sous son `transform`, puis ses `x` et `y`. Chaque `use` compte pour une opération de transformation déclarée et les octets qu’un rejeu relit sont portés à la limite d’octets décodés ; au plus 64 rejeux s’imbriquent l’un dans l’autre ; une chaîne qui boucle est une donnée mal formée (`font.svg.circular-use`), un `use` mal formé aussi (`font.svg.invalid-use`). Un identifiant qui n’en est pas un échoue avec `font.svg.invalid-id`, un identifiant répété avec `font.svg.duplicate-id`.
+
+Une `image` est acceptée partout où une forme l’est et ne peint rien : les images ne sont pas rendues. `title` (titre), `desc` (description) et `metadata` (métadonnées) sont sautés sans être lus, comme la spécification OpenType y autorise les implémentations.
+
 ### Gradients SVG statiques sûrs
 
 Le sous-ensemble accepté de serveurs de peinture comprend des éléments `defs`
 qui contiennent des définitions `linearGradient` ou des définitions
 `radialGradient` concentriques nommées, elles-mêmes composées d’éventuels
 éléments `stop` auto-fermants. Un élément `rect`
-auto-fermant peut utiliser un remplissage opaque `#RRGGBB`, `fill="none"` ou
+auto-fermant peut utiliser comme remplissage une couleur du sous-ensemble
+(voir [Couleurs et références SVG](#couleurs-et-references-svg)), `fill="none"` ou
 une référence `url(#id)` vers un gradient unique défini plus tôt dans
 le même document ; un remplissage absent utilise du noir opaque par défaut. Un
 élément `path` auto-fermant pris en charge accepte les mêmes remplissages si le
@@ -468,7 +481,7 @@ et `reflect` correspondent à `PAD`, `REPEAT` et `REFLECT`. Une valeur
 `color-interpolation` absente ou égale à `sRGB` correspond à `SRGB` ;
 `linearRGB` correspond à `LINEAR_SRGB`. Un arrêt accepte un `offset` (position
 le long du gradient) conforme à la grammaire numérique SVG finie,
-éventuellement en pourcentage, une couleur opaque `#RRGGBB` dans `stop-color`,
+éventuellement en pourcentage, une couleur du sous-ensemble dans `stop-color`,
 et une valeur `stop-opacity` conforme à la même grammaire, éventuellement en
 pourcentage ; leurs valeurs par défaut respectives sont `0`, le noir opaque et
 `1`. Cette grammaire stricte s’applique aussi aux coordonnées et dimensions
@@ -746,7 +759,8 @@ Une entrée mal formée ou non prise en charge ne publie jamais de graphe partie
 
 Le sous-ensemble ne prend pas en charge les coordonnées en
 pourcentage ou valeurs par défaut de l’espace utilisateur qui dépendent du
-viewport, `href`, `xlink:href`, le rayon focal `fr`, les foyers
+viewport, `rgba()` et l’hexadécimal à huit chiffres, `href` et `xlink:href` hors de
+`use` et `image`, le rayon focal `fr`, les foyers
 radiaux non concentriques, les gradients `objectBoundingBox` sur `path`, CSS ou
 les attributs `style`, les découpes SVG hors du sous-ensemble exact
 `userSpaceOnUse` à enfant unique décrit ci-dessus, les masques, contours tracés,

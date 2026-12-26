@@ -3,6 +3,7 @@ package org.graphiks.kalligraphie
 import java.io.ByteArrayOutputStream
 import java.util.Base64
 import java.util.zip.GZIPOutputStream
+import org.graphiks.kalligraphie.api.CpalPaletteOverride
 import org.graphiks.kalligraphie.api.FontAccessRequirementsSnapshot
 import org.graphiks.kalligraphie.api.FontDiagnosticLocation
 import org.graphiks.kalligraphie.api.FontError
@@ -10,6 +11,7 @@ import org.graphiks.kalligraphie.api.FontGlyphRequest
 import org.graphiks.kalligraphie.api.FontInstanceDescriptor
 import org.graphiks.kalligraphie.api.FontOperationResult
 import org.graphiks.kalligraphie.api.FontRenderVariantKey
+import org.graphiks.kalligraphie.api.FontRenderVariantSnapshot
 import org.graphiks.kalligraphie.api.FontSourceProvenance
 import org.graphiks.kalligraphie.api.GlyphAffineTransform
 import org.graphiks.kalligraphie.api.GlyphColor
@@ -406,6 +408,178 @@ class SvgInOpenTypeGlyphRepresentationTest {
             ),
             assertIs<GlyphPaintNode.PathClip>(paint.nodes[3]).path.commands,
         )
+    }
+
+    @Test
+    fun keywordsAndRgbPaintGradientStops() {
+        val document = """
+            <svg xmlns="http://www.w3.org/2000/svg" id="glyph1">
+              <defs><linearGradient id="g" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stop-color="darkblue"/><stop offset="100%" stop-color="rgb(0,170,179)"/>
+              </linearGradient></defs>
+              <rect width="200" height="430" fill="url(#g)"/>
+            </svg>
+        """.trimIndent()
+
+        val paint = assertIs<GlyphRepresentation.Paint>(resolveSvgDocument(document, listOf(gradientProfile())).representation).paint
+
+        assertEquals(
+            listOf(GlyphPaintColorStop(0.0, GlyphColor(0, 0, 0x8B), 1.0), GlyphPaintColorStop(1.0, GlyphColor(0, 170, 179), 1.0)),
+            paint.nodes.filterIsInstance<GlyphPaintNode.LinearGradient>().single().colorLine.colorStops,
+        )
+    }
+
+    @Test
+    fun currentColorTakesTheRequestedForegroundColor() {
+        val document = """<svg xmlns="http://www.w3.org/2000/svg" id="glyph1"><rect width="3" height="4" fill="currentColor"/></svg>"""
+        val green = FontRenderVariantSnapshot(foregroundColor = GlyphColor(0, 255, 0))
+
+        val paint = assertIs<GlyphRepresentation.Paint>(resolveSvgDocument(document, listOf(paintProfile()), green).representation).paint
+        val without = assertIs<GlyphRepresentation.Paint>(resolveSvgDocument(document, listOf(paintProfile())).representation).paint
+
+        assertEquals(GlyphColor(0, 255, 0), assertIs<GlyphPaintNode.Path>(paint.nodes[0]).color)
+        assertEquals(GlyphColor(0, 0, 0), assertIs<GlyphPaintNode.Path>(without.nodes[0]).color)
+    }
+
+    @Test
+    fun varTakesTheRequestedPaletteEntryThenItsFallback() {
+        val document = """<svg xmlns="http://www.w3.org/2000/svg" id="glyph1"><rect width="3" height="4" fill="var(--color0, darkblue)"/></svg>"""
+        val green = FontRenderVariantSnapshot(cpalPaletteOverrides = listOf(CpalPaletteOverride(0, GlyphColor(0, 255, 0, 255))))
+        val withPalette = fixtureWithSvgDocumentAndPalette(document)
+        fun colorOf(font: ByteArray, variant: FontRenderVariantSnapshot = FontRenderVariantSnapshot.default): GlyphColor =
+            assertIs<GlyphPaintNode.Path>(
+                assertIs<GlyphRepresentation.Paint>(resolveSvgFont(font, listOf(paintProfile()), variant).representation).paint.nodes[0],
+            ).color
+
+        assertEquals(GlyphColor(0x80, 0, 0x80), colorOf(withPalette))
+        // The palette has two entries: the second one is orchid.
+        val second = """<svg xmlns="http://www.w3.org/2000/svg" id="glyph1"><rect width="3" height="4" fill="var(--color1, darkblue)"/></svg>"""
+        assertEquals(GlyphColor(0xDA, 0x70, 0xD6), colorOf(fixtureWithSvgDocumentAndPalette(second)))
+        assertEquals(GlyphColor(0, 255, 0), colorOf(withPalette, green))
+        // Without a CPAL table the fallback is read, whatever the overrides.
+        assertEquals(GlyphColor(0, 0, 0x8B), colorOf(fixtureWithSvgDocumentPayload(document.encodeToByteArray()), green))
+    }
+
+    @Test
+    fun svgOnlyAssetsAcceptEveryVariantAndRefuseAMissingPalette() {
+        val document = """<svg xmlns="http://www.w3.org/2000/svg" id="glyph1"><rect width="3" height="4" fill="currentColor"/></svg>"""
+        val withPalette = fixtureWithSvgDocumentAndPalette(document)
+        val withoutPalette = fixtureWithSvgDocumentPayload(document.encodeToByteArray())
+
+        // Every variant is served, and the foreground it asks for is the one painted.
+        for (font in listOf(withPalette, withoutPalette)) {
+            val paint = assertIs<GlyphRepresentation.Paint>(
+                resolveSvgFont(font, listOf(paintProfile()), FontRenderVariantSnapshot(cpalPaletteIndex = 0, foregroundColor = GlyphColor(1, 2, 3))).representation,
+            ).paint
+            assertEquals(GlyphColor(1, 2, 3), assertIs<GlyphPaintNode.Path>(paint.nodes[0]).color)
+        }
+        // The font has one palette: a non-default variant that stays on it is served too, overrides included.
+        val overridden = FontRenderVariantSnapshot(cpalPaletteIndex = 0, cpalPaletteOverrides = listOf(CpalPaletteOverride(1, GlyphColor(9, 9, 9))))
+        assertIs<GlyphRepresentation.Paint>(resolveSvgFont(withPalette, listOf(paintProfile()), overridden).representation)
+        // A palette the font does not have is refused at acquisition, never replaced by another: the font without a
+        // CPAL table has none beyond the default, the other one has a single palette.
+        for ((font, index) in listOf(withoutPalette to 1, withoutPalette to 5, withPalette to 1)) {
+            assertEquals(
+                "The selected CPAL palette is unavailable in this font.",
+                assertIs<FontError.UnsupportedRepresentationProfile>(
+                    acquireSvgFontFailure(font, listOf(paintProfile()), FontRenderVariantSnapshot(cpalPaletteIndex = index)),
+                ).message,
+            )
+        }
+    }
+
+    @Test
+    fun paletteEntryAlphaStaysInTheColorOfAStop() {
+        val document = """
+            <svg xmlns="http://www.w3.org/2000/svg" id="glyph1">
+              <defs><linearGradient id="g" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stop-color="var(--color0, black)"/><stop offset="100%" stop-color="var(--color1, white)"/>
+              </linearGradient></defs>
+              <rect width="200" height="430" fill="url(#g)"/>
+            </svg>
+        """.trimIndent()
+        // Entry 0 is (1, 2, 3) at alpha 0x80 and entry 1 is (4, 5, 6): the records are BGRA.
+        val font = fixtureWithSvgDocumentAndCpal(
+            document,
+            byteArrayOf(0, 0, 0, 2, 0, 1, 0, 2, 0, 0, 0, 14, 0, 0, 3, 2, 1, 0x80.toByte(), 6, 5, 4, 0xFF.toByte()),
+        )
+
+        val paint = assertIs<GlyphRepresentation.Paint>(resolveSvgFont(font, listOf(gradientProfile())).representation).paint
+
+        assertEquals(
+            listOf(GlyphPaintColorStop(0.0, GlyphColor(1, 2, 3, 0x80), 1.0), GlyphPaintColorStop(1.0, GlyphColor(4, 5, 6), 1.0)),
+            paint.nodes.filterIsInstance<GlyphPaintNode.LinearGradient>().single().colorLine.colorStops,
+        )
+    }
+
+    @Test
+    fun materializesASharedBaseThroughUseOnTheAuditedRoute() {
+        val document = """
+            <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+              <defs>
+                <linearGradient id="grad" x1="0%" y1="0%" x2="0%" y2="100%">
+                  <stop offset="0%" stop-color="darkblue" stop-opacity="1"/><stop offset="100%" stop-color="#00aab3" stop-opacity="1"/>
+                </linearGradient>
+                <g id="i-base"><rect x="100" y="570" width="200" height="430" fill="url(#grad)"/></g>
+              </defs>
+              <g id="glyph1" transform="translate(0,-1000)"><use xlink:href="#i-base"/><rect x="100" y="365" width="200" height="135" fill="darkblue"/></g>
+            </svg>
+        """.trimIndent()
+
+        val paint = assertIs<GlyphRepresentation.Paint>(
+            resolveSvgDocument(document, listOf(gradientProfile(maxPaths = 2, maxGradients = 1, maxNodes = 5))).representation,
+        ).paint
+
+        // The referenced stem, clipped by its gradient, and the dot of the i: found by kind, the node order apart.
+        assertEquals(GlyphPaintPathCommand.MoveTo(100.0, -430.0), paint.nodes.filterIsInstance<GlyphPaintNode.PathClip>().single().path.commands.first())
+        assertEquals(GlyphColor(0, 0, 0x8B), paint.nodes.filterIsInstance<GlyphPaintNode.Path>().single().color)
+    }
+
+    @Test
+    fun theMixedRouteHandsItsPaletteAndForegroundToTheSvgGlyphsItReads() {
+        val ns = """xmlns="http://www.w3.org/2000/svg""""
+        val font = sfntWithAdditionalTable(
+            source = sfntWithAdditionalTable(
+                source = sfntWithReplacedTable(
+                    fixtureBytes(),
+                    "SVG ",
+                    svgTableOf(
+                        listOf(
+                            0 to """<svg $ns><g id="glyph0"><rect width="3" height="4" fill="var(--color0, darkblue)"/></g></svg>""",
+                            1 to """<svg $ns id="glyph1"><rect width="3" height="4" fill="currentColor"/></svg>""",
+                        ),
+                    ),
+                ),
+                tag = "COLR",
+                bytes = minimalColrV1Table(),
+            ),
+            tag = "CPAL",
+            bytes = minimalCpalTable(),
+        )
+        // An override on entry 0 and a foreground that no default would give: each must reach the document.
+        val variant = FontRenderVariantSnapshot(
+            foregroundColor = GlyphColor(0, 255, 0),
+            cpalPaletteOverrides = listOf(CpalPaletteOverride(0, GlyphColor(9, 9, 9))),
+        )
+        val catalog = success(Kalligraphie.embedded(font, FontSourceProvenance("Twemoji fixture with COLR v1, CPAL and SVG tables")))
+        val requirements = FontAccessRequirementsSnapshot.renderable(listOf(placementProfile()))
+        val face = success(catalog.resolveFace(catalog.faces.single().id, requirements))
+        val instance = success(face.instantiate(FontInstanceDescriptor(LayoutUnit(16f))))
+        val resolver = success(catalog.openAssetResolver())
+        try {
+            val asset = success(instance.acquireRenderAsset(resolver, variant, requirements))
+            try {
+                fun painted(glyph: Int): GlyphColor =
+                    assertIs<GlyphPaintNode.Path>(assertIs<GlyphRepresentation.Paint>(success(asset.resolveGlyph(FontGlyphRequest(GlyphId(glyph))))).paint.nodes[0]).color
+
+                assertEquals(GlyphColor(9, 9, 9), painted(0))
+                assertEquals(GlyphColor(0, 255, 0), painted(1))
+            } finally {
+                asset.close()
+            }
+        } finally {
+            resolver.close()
+        }
     }
 
     @Test
@@ -5422,19 +5596,23 @@ class SvgInOpenTypeGlyphRepresentationTest {
     private fun resolveSvgDocument(
         document: String,
         profiles: List<PaintGraphProfile>,
+        variant: FontRenderVariantSnapshot = FontRenderVariantSnapshot.default,
+    ): ResolvedSvgDocument = resolveSvgFont(fixtureWithSvgDocumentPayload(document.encodeToByteArray()), profiles, variant)
+
+    private fun resolveSvgFont(
+        font: ByteArray,
+        profiles: List<PaintGraphProfile>,
+        variant: FontRenderVariantSnapshot = FontRenderVariantSnapshot.default,
     ): ResolvedSvgDocument {
         val catalog = success(
-            Kalligraphie.embedded(
-                fixtureWithSvgDocumentPayload(document.encodeToByteArray()),
-                FontSourceProvenance("Twemoji fixture with Kalligraphie-authored SVG gradient document"),
-            ),
+            Kalligraphie.embedded(font, FontSourceProvenance("Twemoji fixture with Kalligraphie-authored SVG gradient document")),
         )
         val requirements = FontAccessRequirementsSnapshot.renderable(profiles)
         val face = success(catalog.resolveFace(catalog.faces.single().id, requirements))
         val instance = success(face.instantiate(FontInstanceDescriptor(LayoutUnit(16f))))
         val resolver = success(catalog.openAssetResolver())
         try {
-            val asset = success(instance.acquireRenderAsset(resolver, FontRenderVariantKey.default, requirements))
+            val asset = success(instance.acquireRenderAsset(resolver, variant, requirements))
             try {
                 return ResolvedSvgDocument(
                     profile = assertIs<PaintGraphProfile>(asset.key.representationProfile),
@@ -5448,28 +5626,42 @@ class SvgInOpenTypeGlyphRepresentationTest {
         }
     }
 
-    private fun acquireSvgFailure(document: String, profile: PaintGraphProfile): FontError =
-        acquireSvgFailure(document, listOf(profile))
+    private fun acquireSvgFailure(
+        document: String,
+        profile: PaintGraphProfile,
+        variant: FontRenderVariantSnapshot = FontRenderVariantSnapshot.default,
+    ): FontError = acquireSvgFailure(document, listOf(profile), variant)
 
-    private fun acquireSvgFailure(document: String, profiles: List<PaintGraphProfile>): FontError {
+    private fun acquireSvgFailure(
+        document: String,
+        profiles: List<PaintGraphProfile>,
+        variant: FontRenderVariantSnapshot = FontRenderVariantSnapshot.default,
+    ): FontError = acquireSvgFontFailure(fixtureWithSvgDocumentPayload(document.encodeToByteArray()), profiles, variant)
+
+    private fun acquireSvgFontFailure(font: ByteArray, profiles: List<PaintGraphProfile>, variant: FontRenderVariantSnapshot): FontError {
         val catalog = success(
-            Kalligraphie.embedded(
-                fixtureWithSvgDocumentPayload(document.encodeToByteArray()),
-                FontSourceProvenance("Twemoji fixture with rejected Kalligraphie-authored SVG gradient document"),
-            ),
+            Kalligraphie.embedded(font, FontSourceProvenance("Twemoji fixture with rejected Kalligraphie-authored SVG gradient document")),
         )
         val requirements = FontAccessRequirementsSnapshot.renderable(profiles)
         val face = success(catalog.resolveFace(catalog.faces.single().id, requirements))
         val instance = success(face.instantiate(FontInstanceDescriptor(LayoutUnit(16f))))
         val resolver = success(catalog.openAssetResolver())
         return try {
-            assertIs<FontOperationResult.Failure>(
-                instance.acquireRenderAsset(resolver, FontRenderVariantKey.default, requirements),
-            ).error
+            assertIs<FontOperationResult.Failure>(instance.acquireRenderAsset(resolver, variant, requirements)).error
         } finally {
             resolver.close()
         }
     }
+
+    /** The fixture with its SVG document replaced and the given `CPAL ` table added: the fixture carries none. */
+    private fun fixtureWithSvgDocumentAndCpal(document: String, cpal: ByteArray): ByteArray =
+        sfntWithAdditionalTable(fixtureWithSvgDocumentPayload(document.encodeToByteArray()), "CPAL", cpal)
+
+    /** The fixture with its SVG document replaced and a two-entry `CPAL ` table, purple and orchid (version 0, BGRA records). */
+    private fun fixtureWithSvgDocumentAndPalette(document: String): ByteArray = fixtureWithSvgDocumentAndCpal(
+        document,
+        byteArrayOf(0, 0, 0, 2, 0, 1, 0, 2, 0, 0, 0, 14, 0, 0, 0x80.toByte(), 0, 0x80.toByte(), 0xFF.toByte(), 0xD6.toByte(), 0x70, 0xDA.toByte(), 0xFF.toByte()),
+    )
 
     private fun numericSvgDocument(
         rectX: String = "0",

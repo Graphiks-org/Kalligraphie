@@ -81,9 +81,14 @@ public class SvgOpenTypeData internal constructor(
  * of the transform budget. A root length in another unit than user units or `px`, and the `defer` keyword of
  * `preserveAspectRatio`, are valid SVG that the subset does not read: unsupported, not malformed.
  *
+ * `xlink:href` is read on `use` and accepted on `image` whether or not the root declares the XLink namespace,
+ * lenient as browsers are: the specification asks for the declaration.
+ *
  * Supported documents contain `svg`, `g`, `defs`, `linearGradient`, concentric `radialGradient`, bounded
  * single-child `clipPath`, self-closing `stop`, `path`, `rect`, `polygon`, `polyline`, `circle`, `ellipse` and
- * `line` elements; a `line` is validated and paints nothing. Groups may contain
+ * `line` elements, `use` and `image`; a `line` and an `image` are accepted and paint nothing. A `use` replays the
+ * source of a preceding identified group or shape under its `x`, `y` and `transform`; a chain that loops is invalid
+ * data. Groups may contain
  * `translate`, `scale`, `rotate(angle)`, `rotate(angle cx cy)`, `skewX(angle)`, `skewY(angle)`, and
  * six-coefficient SVG `matrix` transforms; the painted shapes may carry the same transforms, composed after
  * their ancestors'. Rotation and skew angles use SVG degrees.
@@ -97,7 +102,16 @@ public class SvgOpenTypeData internal constructor(
  * orientation inversion is rejected as invalid data. Paths may use `M`, `L`, `H`, `V`, `C`, `S`,
  * `Q`, `T`, `A`, and `Z` commands (and their relative forms). A quadratic becomes an exact cubic; an
  * elliptical arc a sequence of at most four cubic segments of at most a quarter turn each.
- * Shapes accept solid `#RRGGBB` or `fill="none"`. Their optional `fill-opacity` is a finite
+ * A `fill` and a `stop-color` are a color of the subset — `#RRGGBB`, `#RGB`, a keyword of SVG 1.1 or `rgb()` —
+ * `currentColor`, the `foreground` the caller passes (black by default), or `var(--color<N>, fallback)`, entry
+ * `N` of the `palette` the caller passes (overrides applied) or a color of the first forms or `currentColor`:
+ * colors are resolved here, as a COLR v1 solid's, and the graph keeps concrete colors, alpha included. `rgba()` and an eight-digit
+ * hex are unsupported. An identified `g`, shape, `use` or `image` may stand in `defs`, painted only through a
+ * glyph target or a `use`. Each `use` is one unit of the authored transform budget, the bytes an expansion reads
+ * again are charged to the decoded-byte limit, at most 64 expansions nest one inside another, and the transforms
+ * of a replayed element were charged once, at its definition. `title`, `desc` and `metadata` are skipped without
+ * being read.
+ * Shapes accept a color or `fill="none"`. Their optional `fill-opacity` is a finite
  * unitless number or percentage, clamped to `0.0..1.0`. A translucent solid normalizes to an
  * unbounded solid under the shape's path clip, while a gradient multiplies each immutable,
  * per-reference color-stop opacity by the shape opacity. A painted shape may reference one
@@ -113,7 +127,9 @@ public class SvgOpenTypeData internal constructor(
  *
  * Malformed data fails as a typed invalid-data error at the `SVG ` table; the placement and shape data of this
  * subset report `font.svg.invalid-units-per-em`, `font.svg.invalid-view-box`,
- * `font.svg.invalid-preserve-aspect-ratio`, `font.svg.invalid-viewport` and `font.svg.invalid-shape`.
+ * `font.svg.invalid-preserve-aspect-ratio`, `font.svg.invalid-viewport` and `font.svg.invalid-shape`; colors
+ * report `font.svg.invalid-color` and `font.svg.unavailable-color`, identifiers `font.svg.invalid-id` and
+ * `font.svg.duplicate-id`, references `font.svg.invalid-use` and `font.svg.circular-use`.
  * Scripts, network or external references, entities, animation, XML declarations, strokes,
  * masks, other SVG clipping forms, and every unlisted element or attribute are rejected before
  * any [SvgOpenTypeData] is returned.
@@ -137,26 +153,35 @@ public object SvgOpenTypeReader {
      * @param profile complete consumer capability and resource limits.
      * @param unitsPerEm units per em of the owning face; places the documents in its em square.
      * @return fully normalized portable data, or a typed invalid-data, unsupported, or limit error.
+     * @param palette the effective palette `var()` names, overrides applied; empty when the face has none.
+     * @param foreground the color `currentColor` names; opaque black by default.
      */
     public fun read(
         svgTable: ByteArray,
         glyphCount: Int,
         profile: PaintGraphProfile,
         unitsPerEm: Int,
-    ): FontOperationResult<SvgOpenTypeData> = readSelected(svgTable, glyphCount, profile, unitsPerEm, null)
+        palette: List<GlyphColor> = emptyList(),
+        foreground: GlyphColor = GlyphColor(0, 0, 0),
+    ): FontOperationResult<SvgOpenTypeData> = readSelected(svgTable, glyphCount, profile, unitsPerEm, palette, foreground, null)
 
     /**
      * Validates the complete bounded SVG source/index without normalizing glyph payloads.
      *
      * Mixed color routes defer payload capabilities and graph limits until a covered glyph is
      * requested. [svgTable], [glyphCount], [profile] and [unitsPerEm] have the same meaning as in [read].
+     * The palette and the foreground are kept for the signature of [read]: no document is read here.
+     * @param palette the effective palette `var()` names, overrides applied; empty when the face has none.
+     * @param foreground the color `currentColor` names; opaque black by default.
      */
     public fun validateIndex(
         svgTable: ByteArray,
         glyphCount: Int,
         profile: PaintGraphProfile,
         unitsPerEm: Int,
-    ): FontOperationResult<Unit> = when (val result = readSelected(svgTable, glyphCount, profile, unitsPerEm, -1)) {
+        palette: List<GlyphColor> = emptyList(),
+        foreground: GlyphColor = GlyphColor(0, 0, 0),
+    ): FontOperationResult<Unit> = when (val result = readSelected(svgTable, glyphCount, profile, unitsPerEm, palette, foreground, -1)) {
         is FontOperationResult.Success -> FontOperationResult.Success(Unit, result.diagnostics)
         is FontOperationResult.Failure -> result
         is FontOperationResult.Cancelled -> result
@@ -168,6 +193,8 @@ public object SvgOpenTypeReader {
      * All source bytes/index records remain bounded and validated; unrelated documents cannot
      * reject this glyph's payload capability. [svgTable], [glyphCount], [profile] and [unitsPerEm] are as in
      * [read]. A successful null result means no SVG record covers the requested glyph.
+     * @param palette the effective palette `var()` names, overrides applied; empty when the face has none.
+     * @param foreground the color `currentColor` names; opaque black by default.
      */
     public fun readGlyph(
         svgTable: ByteArray,
@@ -175,7 +202,9 @@ public object SvgOpenTypeReader {
         profile: PaintGraphProfile,
         unitsPerEm: Int,
         glyphId: GlyphId,
-    ): FontOperationResult<SvgGlyphPaint?> = when (val result = readSelected(svgTable, glyphCount, profile, unitsPerEm, glyphId.value)) {
+        palette: List<GlyphColor> = emptyList(),
+        foreground: GlyphColor = GlyphColor(0, 0, 0),
+    ): FontOperationResult<SvgGlyphPaint?> = when (val result = readSelected(svgTable, glyphCount, profile, unitsPerEm, palette, foreground, glyphId.value)) {
         is FontOperationResult.Success -> FontOperationResult.Success(result.value.glyphPaint(glyphId), result.diagnostics)
         is FontOperationResult.Failure -> result
         is FontOperationResult.Cancelled -> result
@@ -186,6 +215,8 @@ public object SvgOpenTypeReader {
         glyphCount: Int,
         profile: PaintGraphProfile,
         unitsPerEm: Int,
+        palette: List<GlyphColor>,
+        foreground: GlyphColor,
         selectedGlyphId: Int?,
     ): FontOperationResult<SvgOpenTypeData> {
         if (glyphCount <= 0) return invalid("font.svg.invalid-glyph-count", "SVG glyph count must be positive.")
@@ -265,7 +296,7 @@ public object SvgOpenTypeReader {
             } catch (_: CharacterCodingException) {
                 return invalid("font.svg.invalid-utf8", "SVG document is not valid UTF-8.")
             }
-            val parsed = when (val result = SvgDocumentParser(profile, transformBudget, unitsPerEm).parse(xml)) {
+            val parsed = when (val result = SvgDocumentParser(profile, transformBudget, unitsPerEm, SvgColorSource(palette, foreground)).parse(xml)) {
                 is FontOperationResult.Success -> result.value
                 is FontOperationResult.Failure -> return result
                 is FontOperationResult.Cancelled -> return result
@@ -349,14 +380,49 @@ private class SvgDocumentParser(
     private val profile: PaintGraphProfile,
     private val transformBudget: SvgTransformBudget,
     private val unitsPerEm: Int,
+    private val colors: SvgColorSource,
 ) {
     private val glyphs = linkedMapOf<Int, SvgGlyphPaintBuilder>()
     /** How the root `viewBox` places the document in the em square; `null` when it changes nothing. */
     private var placement: AffineTransform? = null
-    private val unassignedPaint = SvgGlyphPaintBuilder()
+    /**
+     * Where an element that no glyph target encloses writes: a builder thrown away with the element. A definition
+     * is validated like a painted shape, and nothing of it accumulates or counts in a paint graph.
+     */
+    private val unassignedPaint: SvgGlyphPaintBuilder get() = SvgGlyphPaintBuilder()
+    /** The root `svg` was met. */
+    private var rootSeen = false
+    /** The source of every identified element of the document, by identifier, in document order. */
+    private val captured = linkedMapOf<String, SvgCaptured>()
+    /** The identifiers being replayed: a `use` that meets one of them closes a circle. */
+    private val expanding = mutableSetOf<String>()
+    /** How many expansions enclose the tags being read; `0` in the document pass. */
+    private var expansionDepth = 0
+    /** The bytes the expansions of a document read again, against the decoded-byte limit. */
+    private var replayedBytes = 0L
     private val gradients = linkedMapOf<String, SvgGradient>()
     private val clipPaths = linkedMapOf<String, SvgClipPath>()
     private val elementIds = mutableSetOf<String>()
+
+    /**
+     * Registers the identifier of an element that is no glyph target and keeps the source it spans for a `use`;
+     * `null`, or the failure it fails with. An expansion registers nothing: everything was registered at the
+     * definition.
+     */
+    private fun registerElementId(
+        attributes: Map<String, String>,
+        start: Int = 0,
+        end: Int = 0,
+    ): FontOperationResult.Failure? {
+        val id = attributes["id"] ?: return null
+        if (expansionDepth > 0) return null
+        if (!id.isSvgDefinitionId()) return invalid("font.svg.invalid-id", "SVG element id is invalid.")
+        if (!elementIds.add(id)) {
+            return invalid("font.svg.duplicate-id", "SVG element ids must be globally unique within a document.")
+        }
+        if (end > start) captured[id] = SvgCaptured(start, end)
+        return null
+    }
     private var parsedGradientCount: Int = 0
     private var parsedColorStopCount: Int = 0
     private var pendingGradient: SvgGradientBuilder? = null
@@ -366,17 +432,31 @@ private class SvgDocumentParser(
         if (xml.contains("<!") || xml.contains("<?") || xml.contains('&')) {
             return unsupported("SVG declarations, entities, and processing instructions are not supported.")
         }
+        rootSeen = false
         val stack = ArrayDeque<SvgElement>()
-        var rootSeen = false
-        var cursor = 0
-        while (cursor < xml.length) {
+        when (val result = parseRange(xml, 0, xml.length, stack)) {
+            is FontOperationResult.Success -> Unit
+            is FontOperationResult.Failure -> return result
+            is FontOperationResult.Cancelled -> return result
+        }
+        return finish(stack)
+    }
+
+    /**
+     * Reads the tags of [xml] from [from] to [to] against [stack]: the whole document, or the source of an
+     * identified element an expansion replays. The unit, or the failure they fail with.
+     */
+    private fun parseRange(xml: String, from: Int, to: Int, stack: ArrayDeque<SvgElement>): FontOperationResult<Unit> {
+        var cursor = from
+        while (cursor < to) {
             val nextTag = xml.indexOf('<', cursor)
-            if (nextTag < 0) {
-                if (xml.substring(cursor).isNotBlank()) return invalid("font.svg.text-content", "SVG text content is not supported.")
+            if (nextTag < 0 || nextTag >= to) {
+                if (xml.substring(cursor, to).isNotBlank()) return invalid("font.svg.text-content", "SVG text content is not supported.")
                 break
             }
             if (xml.substring(cursor, nextTag).isNotBlank()) return invalid("font.svg.text-content", "SVG text content is not supported.")
-            val endTag = xml.findTagEnd(nextTag + 1) ?: return invalid("font.svg.truncated-xml", "SVG markup is truncated.")
+            val endTag = xml.findTagEnd(nextTag + 1)?.takeIf { it < to }
+                ?: return invalid("font.svg.truncated-xml", "SVG markup is truncated.")
             val token = xml.substring(nextTag + 1, endTag).trim()
             cursor = endTag + 1
             if (token.isEmpty()) return invalid("font.svg.invalid-element", "SVG contains an empty element.")
@@ -397,6 +477,10 @@ private class SvgDocumentParser(
                     clipPaths[definition.id] = definition
                     pendingClipPath = null
                 }
+                val closing = stack.last()
+                if (closing.id != null && expansionDepth == 0) {
+                    captured[closing.id] = SvgCaptured(closing.start, endTag + 1)
+                }
                 stack.removeLast()
                 continue
             }
@@ -404,6 +488,21 @@ private class SvgDocumentParser(
             val content = if (selfClosing) token.dropLast(1).trimEnd() else token
             val nameEnd = content.indexOfFirst { character -> character.isWhitespace() }.let { index -> if (index < 0) content.length else index }
             val name = content.substring(0, nameEnd)
+            if (name in SKIPPED_ELEMENTS) {
+                // Nothing of a document-level element is read: from its start tag to its matching end tag,
+                // nested elements of the same name counted, the source is skipped.
+                if (!selfClosing) {
+                    cursor = skipElement(xml, endTag + 1, to, name) ?: return invalid("font.svg.truncated-xml", "SVG markup is truncated.")
+                }
+                continue
+            }
+            if (expansionDepth > 0 && name in DEFINITION_ELEMENTS) {
+                // A definition was registered where it stands: an expansion reads nothing of it again.
+                if (!selfClosing) {
+                    cursor = skipElement(xml, endTag + 1, to, name) ?: return invalid("font.svg.truncated-xml", "SVG markup is truncated.")
+                }
+                continue
+            }
             val attributes = parseAttributes(content.substring(nameEnd))
                 ?: return invalid("font.svg.invalid-attribute", "SVG attributes must be quoted and unique.")
             when (name) {
@@ -438,17 +537,18 @@ private class SvgDocumentParser(
 
                 "g" -> {
                     if (
-                        stack.lastOrNull()?.name !in PAINT_CONTAINER_ELEMENTS ||
+                        !acceptsReusableChild(stack.lastOrNull()?.name, attributes) ||
                         selfClosing ||
                         attributes.keys.any { key -> key !in GROUP_ATTRIBUTES }
                     ) {
-                        return unsupported("SVG group attributes other than transform and glyph target id are not supported.")
+                        return unsupported(misplacedElement(stack.lastOrNull()?.name, "SVG group attributes other than transform and id are not supported."))
                     }
                     if (stack.size + 1 > profile.limits.maxDepth) return limit("SVG nesting-depth limit exceeded.")
-                    val id = attributes["id"]
+                    val id = attributes["id"].takeIf { expansionDepth == 0 }
                     val targetGlyphId = id?.let(::parseGlyphTargetId)
                     if (id != null && targetGlyphId == null) {
-                        return invalid("font.svg.invalid-glyph-target", "SVG group id must have the form glyph<N>.")
+                        // An ordinary group: its identifier only names it, for a `use` to reference it.
+                        if (!id.isSvgDefinitionId()) return invalid("font.svg.invalid-id", "SVG element id is invalid.")
                     }
                     if (id != null && !elementIds.add(id)) {
                         return invalid("font.svg.duplicate-id", "SVG element ids must be globally unique within a document.")
@@ -486,6 +586,8 @@ private class SvgDocumentParser(
                             "g",
                             transform,
                             targetGlyphId ?: parent.glyphTargetId,
+                            id,
+                            nextTag,
                         ),
                     )
                 }
@@ -784,8 +886,11 @@ private class SvgDocumentParser(
                     }
                     val rawOffset = parseSvgFraction(attributes.getOrElse("offset") { "0" })
                         ?: return invalid("font.svg.invalid-stop-offset", "SVG stop offset is invalid.")
-                    val color = parseColor(attributes.getOrElse("stop-color") { "#000000" })
-                        ?: return unsupported("Only #RRGGBB SVG stop colors are supported.")
+                    val color = when (val parsed = parseSvgPaintColor(attributes.getOrElse("stop-color") { "#000000" }, colors)) {
+                        is FontOperationResult.Success -> parsed.value
+                        is FontOperationResult.Failure -> return parsed
+                        is FontOperationResult.Cancelled -> return parsed
+                    } ?: return unsupported("SVG colors must be a hex triplet, a keyword, rgb(), currentColor or var().")
                     val rawOpacity = parseSvgFraction(attributes.getOrElse("stop-opacity") { "1" })
                         ?: return invalid("font.svg.invalid-stop-opacity", "SVG stop opacity is invalid.")
                     pendingGradient?.addStop(rawOffset, color, rawOpacity)
@@ -826,12 +931,13 @@ private class SvgDocumentParser(
                         continue
                     }
                     if (
-                        stack.lastOrNull()?.name !in PAINT_CONTAINER_ELEMENTS ||
+                        !acceptsReusableChild(stack.lastOrNull()?.name, attributes) ||
                         !selfClosing ||
                         attributes.keys.any { key -> key !in PATH_ATTRIBUTES }
                     ) {
-                        return unsupported("Only self-closing paths with d and fill attributes are supported.")
+                        return unsupported(misplacedElement(stack.lastOrNull()?.name, "Only self-closing paths with d and fill attributes are supported."))
                     }
+                        registerElementId(attributes, nextTag, endTag + 1)?.let { failure -> return failure }
                     val pathData = attributes["d"] ?: return invalid("font.svg.missing-path-data", "SVG path is missing d data.")
                     val effective = when (val result = shapeTransform(attributes, stack.last())) {
                         is FontOperationResult.Success -> result.value
@@ -856,10 +962,14 @@ private class SvgDocumentParser(
                     }
                     val fill = attributes["fill"] ?: "#000000"
                     if (fill == "none") continue
-                    val solid = parseColor(fill)
+                    val solid = when (val parsed = parseSvgPaintColor(fill, colors)) {
+                        is FontOperationResult.Success -> parsed.value
+                        is FontOperationResult.Failure -> return parsed
+                        is FontOperationResult.Cancelled -> return parsed
+                    }
                     val gradient = if (solid == null) {
                         val reference = parseLocalPaintReference(fill)
-                            ?: return unsupported("Only #RRGGBB or preceding local gradient references are supported for SVG paths.")
+                            ?: return unsupported("SVG colors must be a hex triplet, a keyword, rgb(), currentColor or var().")
                         gradients[reference]
                             ?: return unsupported("SVG path gradient references must resolve to a preceding local definition.")
                     } else {
@@ -903,12 +1013,13 @@ private class SvgDocumentParser(
 
                 "circle", "ellipse" -> {
                     if (
-                        stack.lastOrNull()?.name !in PAINT_CONTAINER_ELEMENTS ||
+                        !acceptsReusableChild(stack.lastOrNull()?.name, attributes) ||
                         !selfClosing ||
                         attributes.keys.any { key -> key !in (if (name == "circle") CIRCLE_ATTRIBUTES else ELLIPSE_ATTRIBUTES) }
                     ) {
-                        return unsupported("Only self-closing circles and ellipses in the static fill subset are supported.")
+                        return unsupported(misplacedElement(stack.lastOrNull()?.name, "Only self-closing circles and ellipses in the static fill subset are supported."))
                     }
+                        registerElementId(attributes, nextTag, endTag + 1)?.let { failure -> return failure }
                     val cx = parseSvgNumber(attributes.getOrElse("cx") { "0" })
                         ?: return invalid("font.svg.invalid-shape", "SVG $name cx is invalid.")
                     val cy = parseSvgNumber(attributes.getOrElse("cy") { "0" })
@@ -939,12 +1050,13 @@ private class SvgDocumentParser(
 
                 "polygon", "polyline" -> {
                     if (
-                        stack.lastOrNull()?.name !in PAINT_CONTAINER_ELEMENTS ||
+                        !acceptsReusableChild(stack.lastOrNull()?.name, attributes) ||
                         !selfClosing ||
                         attributes.keys.any { key -> key !in POLYGON_ATTRIBUTES }
                     ) {
-                        return unsupported("Only self-closing polygons and polylines in the static fill subset are supported.")
+                        return unsupported(misplacedElement(stack.lastOrNull()?.name, "Only self-closing polygons and polylines in the static fill subset are supported."))
                     }
+                        registerElementId(attributes, nextTag, endTag + 1)?.let { failure -> return failure }
                     val points = attributes["points"]
                         ?: return invalid("font.svg.missing-path-data", "SVG polygon points are required.")
                     val commands = when (val result = svgPointsPath(points, if (name == "polygon") 3 else 2)) {
@@ -969,12 +1081,13 @@ private class SvgDocumentParser(
 
                 "line" -> {
                     if (
-                        stack.lastOrNull()?.name !in PAINT_CONTAINER_ELEMENTS ||
+                        !acceptsReusableChild(stack.lastOrNull()?.name, attributes) ||
                         !selfClosing ||
                         attributes.keys.any { key -> key !in LINE_ATTRIBUTES }
                     ) {
-                        return unsupported("Only self-closing lines in the static fill subset are supported.")
+                        return unsupported(misplacedElement(stack.lastOrNull()?.name, "Only self-closing lines in the static fill subset are supported."))
                     }
+                        registerElementId(attributes, nextTag, endTag + 1)?.let { failure -> return failure }
                     for (coordinate in listOf("x1", "y1", "x2", "y2")) {
                         if (parseSvgNumber(attributes.getOrElse(coordinate) { "0" }) == null) {
                             return invalid("font.svg.invalid-shape", "SVG line $coordinate is invalid.")
@@ -1034,12 +1147,13 @@ private class SvgDocumentParser(
                         continue
                     }
                     if (
-                        stack.lastOrNull()?.name !in PAINT_CONTAINER_ELEMENTS ||
+                        !acceptsReusableChild(stack.lastOrNull()?.name, attributes) ||
                         !selfClosing ||
                         attributes.keys.any { key -> key !in RECT_ATTRIBUTES }
                     ) {
-                        return unsupported("Only self-closing rectangles in the static fill subset are supported.")
+                        return unsupported(misplacedElement(stack.lastOrNull()?.name, "Only self-closing rectangles in the static fill subset are supported."))
                     }
+                        registerElementId(attributes, nextTag, endTag + 1)?.let { failure -> return failure }
                     val x = parseSvgNumber(attributes.getOrElse("x") { "0" })
                         ?: return invalid("font.svg.invalid-rect", "SVG rectangle x is invalid.")
                     val y = parseSvgNumber(attributes.getOrElse("y") { "0" })
@@ -1064,9 +1178,94 @@ private class SvgDocumentParser(
                     ).failureOrNull()?.let { failure -> return failure }
                 }
 
-                else -> return unsupported("SVG element $name is not supported.")
+                "image" -> {
+                    if (
+                        !acceptsReusableChild(stack.lastOrNull()?.name, attributes) ||
+                        !selfClosing ||
+                        attributes.keys.any { key -> key !in IMAGE_ATTRIBUTES }
+                    ) {
+                        return unsupported(misplacedElement(stack.lastOrNull()?.name, "Only self-closing images with href, x, y, width, height, preserveAspectRatio, transform and id are supported."))
+                    }
+                        registerElementId(attributes, nextTag, endTag + 1)?.let { failure -> return failure }
+                }
+
+                "use" -> {
+                    val parent = stack.lastOrNull()
+                    if (
+                        !acceptsReusableChild(parent?.name, attributes) ||
+                        !selfClosing ||
+                        attributes.keys.any { key -> key !in USE_ATTRIBUTES }
+                    ) {
+                        return unsupported(misplacedElement(parent?.name, "Only self-closing uses with href or xlink:href, x, y, transform and id are supported."))
+                    }
+                    registerElementId(attributes, nextTag, endTag + 1)?.let { failure -> return failure }
+                    if (attributes.containsKey("href") == attributes.containsKey("xlink:href")) {
+                        return invalid("font.svg.invalid-use", "SVG use must carry exactly one href or xlink:href.")
+                    }
+                    val target = parseSvgUseReference(attributes["href"] ?: attributes.getValue("xlink:href"))
+                        ?: return invalid("font.svg.invalid-use", "SVG use must reference a local identified element.")
+                    val offsets = listOf("x", "y").map { key ->
+                        attributes[key]?.let(::parseSvgNumber) ?: if (key in attributes) {
+                            return invalid("font.svg.invalid-use", "SVG use $key is invalid.")
+                        } else {
+                            0.0
+                        }
+                    }
+                    val useTransform = if ("transform" in attributes) {
+                        when (val parsed = parseTransform(attributes.getValue("transform"), "SVG use")) {
+                            is FontOperationResult.Success -> parsed.value
+                            is FontOperationResult.Failure -> return parsed
+                            is FontOperationResult.Cancelled -> return parsed
+                        }
+                    } else {
+                        AffineTransform.identity
+                    }
+                    // Each use is one authored operation, in the document pass and in an expansion alike.
+                    if (!transformBudget.tryConsume()) return limit("SVG transform-operation limit exceeded.")
+                    // A target still open on the stack can only be an ancestor: the chain is a circle. A later or an
+                    // unknown target is out of the subset, never a glyph painted without it.
+                    if (stack.any { element -> element.id == target } || target in expanding) {
+                        return invalid("font.svg.circular-use", "SVG use chain is circular.")
+                    }
+                    val replayed = captured[target]
+                        ?: return unsupported("SVG use references must resolve to a preceding identified element.")
+                    // An expansion reads the target's source again: those bytes count against the decoded-byte
+                    // limit, so that no document buys a multiple of its size of work with small uses.
+                    replayedBytes += replayed.end - replayed.start
+                    if (replayedBytes > profile.limits.maxSvgTotalDecodedBytes) return limit("SVG use replay-byte limit exceeded.")
+                    // An expansion is a recursive read: bounded on its own, whatever depth a profile allows.
+                    if (expansionDepth >= MAX_USE_NESTING) return limit("SVG use-nesting limit exceeded.")
+                    if (stack.size + 1 > profile.limits.maxDepth) return limit("SVG nesting-depth limit exceeded.")
+                    val holder = checkNotNull(parent)
+                    val base = try {
+                        holder.transform.then(useTransform).then(AffineTransform.translate(offsets[0], offsets[1]))
+                    } catch (_: IllegalArgumentException) {
+                        return invalid("font.svg.invalid-transform", "SVG use transform exceeds the portable coordinate domain.")
+                    }
+                    val expansion = ArrayDeque(stack)
+                    expansion.addLast(SvgElement("g", base, holder.glyphTargetId))
+                    expanding += target
+                    expansionDepth += 1
+                    try {
+                        when (val replayed = parseRange(xml, replayed.start, replayed.end, expansion)) {
+                            is FontOperationResult.Success -> Unit
+                            is FontOperationResult.Failure -> return replayed
+                            is FontOperationResult.Cancelled -> return replayed
+                        }
+                    } finally {
+                        expansionDepth -= 1
+                        expanding -= target
+                    }
+                }
+
+                else -> return unsupported(misplacedElement(stack.lastOrNull()?.name, "SVG element $name is not supported."))
             }
         }
+        return FontOperationResult.Success(Unit)
+    }
+
+    /** Builds the paint of every glyph target once the whole document was read. */
+    private fun finish(stack: ArrayDeque<SvgElement>): FontOperationResult<ParsedSvgDocument> {
         if (!rootSeen || stack.isNotEmpty()) return invalid("font.svg.unclosed-element", "SVG root or group element is not closed.")
         val glyphPaints = linkedMapOf<Int, SvgGlyphPaint>()
         glyphs.forEach { (glyphId, target) ->
@@ -1169,10 +1368,14 @@ private class SvgDocumentParser(
             }
         }
         if (fill == "none") return FontOperationResult.Success(Unit)
-        val solid = parseColor(fill)
+        val solid = when (val parsed = parseSvgPaintColor(fill, colors)) {
+            is FontOperationResult.Success -> parsed.value
+            is FontOperationResult.Failure -> return parsed
+            is FontOperationResult.Cancelled -> return parsed
+        }
         val gradient = if (solid == null) {
             val reference = parseLocalPaintReference(fill)
-                ?: return unsupported("Only #RRGGBB or preceding local gradient references are supported for SVG $shapes.")
+                ?: return unsupported("SVG colors must be a hex triplet, a keyword, rgb(), currentColor or var().")
             gradients[reference]
                 ?: return unsupported("SVG $shapes gradient references must resolve to a preceding local definition.")
         } else {
@@ -1334,7 +1537,7 @@ private class SvgDocumentParser(
 
                 else -> return invalid("font.svg.invalid-transform", "$context transform function is invalid.")
             }
-            if (!transformBudget.tryConsume()) return limit("SVG transform-operation limit exceeded.")
+            if (expansionDepth == 0 && !transformBudget.tryConsume()) return limit("SVG transform-operation limit exceeded.")
             operations += ParsedSvgTransformOperation(
                 transform = next,
                 hasUnderflowedNonZeroScale = hasUnderflowedNonZeroScale,
@@ -1582,7 +1785,14 @@ private data class SvgElement(
     val name: String,
     val transform: AffineTransform,
     val glyphTargetId: Int?,
+    /** The identifier of an open group of the document pass; `null` for any other element. */
+    val id: String? = null,
+    /** Where the element's start tag begins, to keep its source when it closes. */
+    val start: Int = 0,
 )
+
+/** The source of an identified element, from its start tag to its end tag: what a `use` replays. */
+private data class SvgCaptured(val start: Int, val end: Int)
 
 private data class SvgClipPath(
     val id: String,
@@ -2840,6 +3050,35 @@ private fun parseAttributes(source: String): Map<String, String>? {
     return attributes
 }
 
+/**
+ * The position right after the end tag that closes the element named [name] and opened before [from], nested
+ * elements of the same name counted; `null` when it never closes before [to].
+ */
+private fun skipElement(xml: String, from: Int, to: Int, name: String): Int? {
+    var depth = 1
+    var cursor = from
+    while (cursor < to) {
+        // `indexOf` answers -1, never null: without this return an unclosed element would scan the document again
+        // and again, forever.
+        val start = xml.indexOf('<', cursor)
+        if (start < 0 || start >= to) return null
+        val end = xml.findTagEnd(start + 1)?.takeIf { it < to } ?: return null
+        val token = xml.substring(start + 1, end).trim()
+        if (token.startsWith('/')) {
+            if (token.drop(1).trim() == name) {
+                depth -= 1
+                if (depth == 0) return end + 1
+            }
+        } else {
+            val inner = if (token.endsWith('/')) token.dropLast(1).trimEnd() else token
+            val nameEnd = inner.indexOfFirst { character -> character.isWhitespace() }.let { index -> if (index < 0) inner.length else index }
+            if (inner.substring(0, nameEnd) == name) depth += 1
+        }
+        cursor = end + 1
+    }
+    return null
+}
+
 private fun String.findTagEnd(start: Int): Int? {
     var quote: Char? = null
     for (index in start until length) {
@@ -2973,13 +3212,9 @@ private fun String.isSvgDefinitionId(): Boolean =
         (first().isLetter() || first() == '_') &&
         drop(1).all { character -> character.isLetterOrDigit() || character in setOf('_', '-', '.') }
 
-private fun parseColor(value: String): GlyphColor? {
-    if (value.length != 7 || value.firstOrNull() != '#') return null
-    val red = value.substring(1, 3).toIntOrNull(16) ?: return null
-    val green = value.substring(3, 5).toIntOrNull(16) ?: return null
-    val blue = value.substring(5, 7).toIntOrNull(16) ?: return null
-    return GlyphColor(red, green, blue)
-}
+/** The identifier a `use` references — `#` and a definition identifier —; `null` for anything else. */
+private fun parseSvgUseReference(value: String): String? =
+    if (value.startsWith('#')) value.substring(1).takeIf(String::isSvgDefinitionId) else null
 
 private fun parseGlyphTargetId(value: String): Int? {
     val suffix = value.removePrefix("glyph")
@@ -3012,12 +3247,12 @@ private const val SVG_NAMESPACE: String = "http://www.w3.org/2000/svg"
 private const val XLINK_NAMESPACE: String = "http://www.w3.org/1999/xlink"
 private val SVG_ATTRIBUTES: Set<String> = setOf("xmlns", "xmlns:xlink", "version", "id", "viewBox", "width", "height", "preserveAspectRatio")
 private val GROUP_ATTRIBUTES: Set<String> = setOf("transform", "id")
-private val PATH_ATTRIBUTES: Set<String> = setOf("d", "fill", "fill-opacity", "clip-path", "transform")
-private val RECT_ATTRIBUTES: Set<String> = setOf("x", "y", "width", "height", "fill", "fill-opacity", "clip-path", "transform")
-private val POLYGON_ATTRIBUTES: Set<String> = setOf("points", "fill", "fill-opacity", "clip-path", "transform")
-private val LINE_ATTRIBUTES: Set<String> = setOf("x1", "y1", "x2", "y2", "fill", "fill-opacity", "clip-path", "transform")
-private val CIRCLE_ATTRIBUTES: Set<String> = setOf("cx", "cy", "r", "fill", "fill-opacity", "clip-path", "transform")
-private val ELLIPSE_ATTRIBUTES: Set<String> = setOf("cx", "cy", "rx", "ry", "fill", "fill-opacity", "clip-path", "transform")
+private val PATH_ATTRIBUTES: Set<String> = setOf("d", "fill", "fill-opacity", "clip-path", "transform", "id")
+private val RECT_ATTRIBUTES: Set<String> = setOf("x", "y", "width", "height", "fill", "fill-opacity", "clip-path", "transform", "id")
+private val POLYGON_ATTRIBUTES: Set<String> = setOf("points", "fill", "fill-opacity", "clip-path", "transform", "id")
+private val LINE_ATTRIBUTES: Set<String> = setOf("x1", "y1", "x2", "y2", "fill", "fill-opacity", "clip-path", "transform", "id")
+private val CIRCLE_ATTRIBUTES: Set<String> = setOf("cx", "cy", "r", "fill", "fill-opacity", "clip-path", "transform", "id")
+private val ELLIPSE_ATTRIBUTES: Set<String> = setOf("cx", "cy", "rx", "ry", "fill", "fill-opacity", "clip-path", "transform", "id")
 private val CLIP_PATH_ATTRIBUTES: Set<String> = setOf("id", "clipPathUnits", "transform")
 private val CLIP_PATH_CHILD_PATH_ATTRIBUTES: Set<String> = setOf("d", "transform")
 private val CLIP_PATH_CHILD_RECT_ATTRIBUTES: Set<String> = setOf("x", "y", "width", "height", "transform")
@@ -3045,9 +3280,25 @@ private val RADIAL_GRADIENT_ATTRIBUTES: Set<String> = setOf(
     "gradientTransform",
 )
 private val STOP_ATTRIBUTES: Set<String> = setOf("offset", "stop-color", "stop-opacity")
+private val USE_ATTRIBUTES: Set<String> = setOf("href", "xlink:href", "x", "y", "transform", "id")
+/** Expansions nested one inside another at most this deep: the reader recurses once per expansion. */
+private const val MAX_USE_NESTING: Int = 64
 private val GRADIENT_ELEMENTS: Set<String> = setOf("linearGradient", "radialGradient")
 private val CONTAINER_ELEMENTS: Set<String> = setOf("svg", "g", "defs", "clipPath") + GRADIENT_ELEMENTS
+/** What an expansion reads nothing of: each was registered where it stands. */
+private val DEFINITION_ELEMENTS: Set<String> = setOf("defs", "clipPath") + GRADIENT_ELEMENTS
 private val PAINT_CONTAINER_ELEMENTS: Set<String> = setOf("svg", "g")
+/** A group, a shape or an image stands in a paint container, or in `defs` when it carries an identifier. */
+private fun acceptsReusableChild(parent: String?, attributes: Map<String, String>): Boolean =
+    parent in PAINT_CONTAINER_ELEMENTS || (parent == "defs" && attributes.containsKey("id"))
+
+/** What a child of `defs` that is neither identified nor a definition is told; elsewhere, [elsewhere]. */
+private fun misplacedElement(parent: String?, elsewhere: String): String =
+    if (parent == "defs") "SVG defs children must be identified reusable elements, clip paths or gradients." else elsewhere
+private val IMAGE_ATTRIBUTES: Set<String> =
+    setOf("href", "xlink:href", "x", "y", "width", "height", "preserveAspectRatio", "transform", "id")
+/** The elements of SVG that describe a document: their source is skipped, nothing of it is read. */
+private val SKIPPED_ELEMENTS: Set<String> = setOf("title", "desc", "metadata")
 private const val DOUBLE_SIGNIFICAND_BITS: Int = 52
 private const val DOUBLE_EXPONENT_BIAS: Int = 1023
 private const val DOUBLE_SUBNORMAL_EXPONENT: Int = -1074

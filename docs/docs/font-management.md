@@ -34,8 +34,10 @@ The supported functional scope is intentionally narrow:
   and `g` containers; self-closing `path` elements with `M`, `L`, `H`, `V`, `C`,
   `S`, `Q`, `T`, `A`, and `Z`; the shapes `rect`, `polygon`, `polyline`,
   `circle`, and `ellipse` (`line` is validated and paints nothing); and a
-  static `defs`/`linearGradient`/`radialGradient`/`stop` subset. Paths and
-  shapes accept `#RRGGBB` or `fill="none"`, with optional `fill-opacity`, and may
+  static `defs`/`linearGradient`/`radialGradient`/`stop` subset; a `use` that
+  replays a preceding identified group or shape; an `image`, accepted and not
+  painted. Paths and shapes accept a color of the subset or `fill="none"`, with
+  optional `fill-opacity`, and may
   reference a preceding local linear or concentric radial gradient in the
   coordinate spaces described below. They may also reference a bounded
   `userSpaceOnUse` `clipPath` with one path or sharp-cornered rectangle child.
@@ -387,12 +389,23 @@ of the face; malformed placement or shape data fails as
 `font.svg.invalid-preserve-aspect-ratio`, `font.svg.invalid-viewport` or
 `font.svg.invalid-shape`.
 
+### SVG colors and references
+
+A `fill` or a `stop-color` is one of: `#RRGGBB` or `#RGB`; one of the 147 color keywords of SVG 1.1, in any letter case; `rgb()` of three integers or three percentages, each clamped to `0..255`; `currentColor`, which is the foreground color of the render variant, black by default; or `var(--colorN, fallback)`, which is entry `N` of the palette the variant asks for, overrides included, and otherwise its fallback, a color of the first three forms or `currentColor`. `rgba()` and eight-digit hex are valid SVG that the subset does not read: unsupported, as the OpenType specification forbids them. A `var()` that names an entry the palette does not have, and gives no fallback, is malformed data (`font.svg.unavailable-color`), never black and never another entry; a malformed variable fails as `font.svg.invalid-color`. A palette entry keeps its alpha in its color, as a COLR v1 solid does: a consumer multiplies the color alpha and the opacity.
+
+A font that has no `CPAL ` table has no palette: its variables read their fallback. An SVG-only paint asset accepts every render variant; a variant that asks for a palette the font does not have is refused at acquisition.
+
+An identified element — a `g`, a painted shape or a `use` that carries an `id` — may stand in `defs`, where it is validated but painted only through a glyph target or a `use`. A `use` references, with `href` or `xlink:href`, an identified element that precedes it in the document, and replays it under its `transform`, then its `x` and `y`. Each `use` counts as one authored transform operation and the bytes an expansion reads again are charged to the decoded-byte limit; at most 64 expansions nest one inside another; a chain that loops is malformed data (`font.svg.circular-use`), a malformed `use` too (`font.svg.invalid-use`). An identifier that is not a valid one fails as `font.svg.invalid-id`, a repeated one as `font.svg.duplicate-id`.
+
+An `image` is accepted wherever a shape is and paints nothing: images are not rendered. `title`, `desc` and `metadata` are skipped without being read, as the OpenType specification lets implementations do.
+
 ### Safe static SVG gradients
 
 The accepted paint-server subset consists of `defs` containing named
 `linearGradient` or concentric `radialGradient` definitions, which may contain
 self-closing `stop` elements.
-A self-closing `rect` may use an opaque `#RRGGBB` fill, `fill="none"`, or a
+A self-closing `rect` may use a color of the subset as its fill (see
+[SVG colors and references](#svg-colors-and-references)), `fill="none"`, or a
 `url(#id)` reference to a unique gradient defined earlier in the same
 document; an absent fill defaults to opaque black. A supported self-closing
 `path` may use the same fills when the referenced gradient explicitly uses
@@ -420,7 +433,7 @@ sRGB interpolation.
 `spreadMethod` accepts all three portable modes: `pad`, `repeat`, and `reflect`
 map to `PAD`, `REPEAT`, and `REFLECT`. An absent `color-interpolation` or the
 value `sRGB` maps to `SRGB`; `linearRGB` maps to `LINEAR_SRGB`. Stops accept a
-finite SVG number or percentage `offset`, an opaque `#RRGGBB` `stop-color`, and
+finite SVG number or percentage `offset`, a color of the subset as `stop-color`, and
 a finite SVG number or percentage `stop-opacity`; their respective defaults
 are `0`, opaque black, and `1`. The same strict SVG number grammar applies to
 rectangle and gradient coordinates and dimensions. Decimal exponent notation
@@ -651,7 +664,8 @@ would later contribute no ink. Malformed or unsupported input never publishes
 a partial graph.
 
 The subset does not support viewport-dependent user-space percentage
-coordinates or defaults, `href`, `xlink:href`, radial `fr`, non-concentric radial focus,
+coordinates or defaults, `rgba()` and eight-digit hex colors, `href` and `xlink:href` outside
+`use` and `image`, radial `fr`, non-concentric radial focus,
 `objectBoundingBox` gradient fills on `path`, CSS or `style` attributes, SVG
 clipping beyond the exact single-child `userSpaceOnUse` subset above, masks,
 strokes, scripts, entities, animation, external resources, or unlisted

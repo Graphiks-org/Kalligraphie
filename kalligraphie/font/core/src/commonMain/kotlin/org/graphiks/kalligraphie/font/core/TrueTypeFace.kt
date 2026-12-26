@@ -497,7 +497,7 @@ internal data class TrueTypeFontInstance(
                     } else if (profile.schemaVersion in 2..3 && colrV1Supported) {
                         when (val colorData = readColrV1(profile, renderVariant)) {
                             is FontOperationResult.Success -> {
-                                val svgResult = if (svgRouteSupported) readMixedSvgSource(profile)
+                                val svgResult = if (svgRouteSupported) readMixedSvgSource(profile, renderVariant)
                                     else FontOperationResult.Success(null)
                                 when (svgResult) {
                                     is FontOperationResult.Success -> FontOperationResult.Success(
@@ -528,48 +528,39 @@ internal data class TrueTypeFontInstance(
                             -> {
                                 val resolvedColorData = colorData?.value
                                 if (svgRouteSupported) {
-                                    if (resolvedColorData == null && renderVariant != FontRenderVariantSnapshot.default) {
+                                    val paletteIndex = renderVariant.cpalPaletteIndex ?: 0
+                                    if (resolvedColorData != null && paletteIndex !in 0 until resolvedColorData.paletteCount) {
                                         failure(
                                             FontError.UnsupportedRepresentationProfile(
-                                                "SVG-in-OpenType paint assets without COLR fallback accept only the default render variant.",
+                                                "The selected CPAL palette is unavailable in this font.",
                                                 FontDiagnosticLocation.FaceId(faceId),
                                             ),
                                         )
                                     } else {
-                                        val paletteIndex = renderVariant.cpalPaletteIndex ?: 0
-                                        if (resolvedColorData != null && paletteIndex !in 0 until resolvedColorData.paletteCount) {
-                                            failure(
-                                                FontError.UnsupportedRepresentationProfile(
-                                                    "The selected CPAL palette is unavailable in this font.",
-                                                    FontDiagnosticLocation.FaceId(faceId),
+                                        when (val svgData = readSvgOpenType(profile, renderVariant)) {
+                                            is FontOperationResult.Success -> FontOperationResult.Success(
+                                                SvgOpenTypeRenderAssetHandle(
+                                                    faceId = faceId,
+                                                    resourceLease = lease,
+                                                    key = FontRenderAssetKey(
+                                                        fontInstanceKey = key,
+                                                        variant = renderVariant.key,
+                                                        representationProfile = profile,
+                                                        generation = resolver.generation,
+                                                        variantSnapshot = renderVariant.takeUnless { it == FontRenderVariantSnapshot.default },
+                                                    ),
+                                                    profile = profile,
+                                                    svgData = svgData.value,
+                                                    glyphCount = parsedFont.metadata.glyphCount,
+                                                    colorData = resolvedColorData,
+                                                    paletteIndex = resolvedColorData?.let { paletteIndex },
+                                                    foregroundColor = renderVariant.foregroundColor ?: GlyphColor(0, 0, 0),
+                                                    paletteOverrides = renderVariant.cpalPaletteOverrides,
                                                 ),
                                             )
-                                        } else {
-                                            when (val svgData = readSvgOpenType(profile)) {
-                                                is FontOperationResult.Success -> FontOperationResult.Success(
-                                                    SvgOpenTypeRenderAssetHandle(
-                                                        faceId = faceId,
-                                                        resourceLease = lease,
-                                                        key = FontRenderAssetKey(
-                                                            fontInstanceKey = key,
-                                                            variant = renderVariant.key,
-                                                            representationProfile = profile,
-                                                            generation = resolver.generation,
-                                                            variantSnapshot = renderVariant.takeUnless { it == FontRenderVariantSnapshot.default },
-                                                        ),
-                                                        profile = profile,
-                                                        svgData = svgData.value,
-                                                        glyphCount = parsedFont.metadata.glyphCount,
-                                                        colorData = resolvedColorData,
-                                                        paletteIndex = resolvedColorData?.let { paletteIndex },
-                                                        foregroundColor = renderVariant.foregroundColor ?: GlyphColor(0, 0, 0),
-                                                        paletteOverrides = renderVariant.cpalPaletteOverrides,
-                                                    ),
-                                                )
 
-                                                is FontOperationResult.Failure -> svgData
-                                                is FontOperationResult.Cancelled -> svgData
-                                            }
+                                            is FontOperationResult.Failure -> svgData
+                                            is FontOperationResult.Cancelled -> svgData
                                         }
                                     }
                                 } else if (resolvedColorData == null) {
@@ -869,28 +860,109 @@ internal data class TrueTypeFontInstance(
         )
     }
 
-    private fun readSvgOpenType(profile: PaintGraphProfile): FontOperationResult<SvgOpenTypeData> {
-        val svgRecord = parsedFont.tableRecords["SVG "]
-            ?: return failure(FontError.UnsupportedRepresentationProfile("The font has no SVG table.", FontDiagnosticLocation.FaceId(faceId)))
-        if (svgRecord.length > profile.limits.maxSourceBytes.toLong()) {
-            return failure(FontError.ResourceLimitExceeded("SVG source-byte limit exceeded.", FontDiagnosticLocation.Table("SVG ")))
+    /**
+     * The palette an SVG document names through `var()`: empty when the font has no `CPAL ` table and the default
+     * palette is asked for; otherwise the palette [renderVariant] selects, read and overridden as the COLR v1 route
+     * does. A palette the font does not have is unsupported: it is never replaced by another. [source] holds the
+     * bytes of the font, already copied by the caller.
+     */
+    private fun readSvgPalette(
+        profile: PaintGraphProfile,
+        renderVariant: FontRenderVariantSnapshot,
+        source: ByteArray,
+    ): FontOperationResult<List<GlyphColor>> {
+        val paletteIndex = renderVariant.cpalPaletteIndex ?: 0
+        val cpalRecord = parsedFont.tableRecords["CPAL"]
+        if (cpalRecord == null) {
+            return if (paletteIndex == 0) {
+                FontOperationResult.Success(emptyList())
+            } else {
+                failure(FontError.UnsupportedRepresentationProfile("The selected CPAL palette is unavailable in this font.", FontDiagnosticLocation.FaceId(faceId)))
+            }
         }
-        val svg = slice(resource.preparedFont.copySourceBytes(), svgRecord)
-            ?: return failure(FontError.InvalidFontData("SVG table exceeds embedded source bytes.", FontDiagnosticLocation.Table("SVG ")))
-        return SvgOpenTypeReader.read(svg, parsedFont.metadata.glyphCount, profile, parsedFont.metadata.unitsPerEm)
+        if (cpalRecord.length > profile.limits.maxSourceBytes) {
+            return failure(FontError.ResourceLimitExceeded("CPAL source-byte limit exceeded.", FontDiagnosticLocation.Table("CPAL")))
+        }
+        val cpal = slice(source, cpalRecord)
+            ?: return failure(FontError.InvalidFontData("CPAL table exceeds embedded source bytes.", FontDiagnosticLocation.Table("CPAL")))
+        val palettes = when (
+            val result = CpalPaletteReader.read(
+                cpal,
+                ColrCpalV0Limits(
+                    maxPalettes = profile.limits.maxPalettes,
+                    maxPaletteEntries = profile.limits.maxPaletteEntries,
+                    maxColorRecords = profile.limits.maxColorRecords,
+                    maxDecodedPaletteBytes = profile.limits.maxDecodedPaletteBytes,
+                    maxBaseGlyphRecords = profile.limits.maxBaseGlyphRecords,
+                    maxLayerRecords = profile.limits.maxLayerRecords,
+                ),
+            )
+        ) {
+            is FontOperationResult.Success -> result.value
+            is FontOperationResult.Failure -> return result
+            is FontOperationResult.Cancelled -> return result
+        }
+        val palette = palettes.getOrNull(paletteIndex)
+            ?: return failure(FontError.UnsupportedRepresentationProfile("The selected CPAL palette is unavailable in this font.", FontDiagnosticLocation.FaceId(faceId)))
+        return FontOperationResult.Success(resolveCpalPalette(palette, renderVariant.cpalPaletteOverrides))
     }
 
-    private fun readMixedSvgSource(profile: PaintGraphProfile): FontOperationResult<ColrV1SvgSource> {
+    private fun readSvgOpenType(
+        profile: PaintGraphProfile,
+        renderVariant: FontRenderVariantSnapshot,
+    ): FontOperationResult<SvgOpenTypeData> {
         val svgRecord = parsedFont.tableRecords["SVG "]
             ?: return failure(FontError.UnsupportedRepresentationProfile("The font has no SVG table.", FontDiagnosticLocation.FaceId(faceId)))
         if (svgRecord.length > profile.limits.maxSourceBytes.toLong()) {
             return failure(FontError.ResourceLimitExceeded("SVG source-byte limit exceeded.", FontDiagnosticLocation.Table("SVG ")))
         }
-        val svg = slice(resource.preparedFont.copySourceBytes(), svgRecord)
+        val source = resource.preparedFont.copySourceBytes()
+        val svg = slice(source, svgRecord)
             ?: return failure(FontError.InvalidFontData("SVG table exceeds embedded source bytes.", FontDiagnosticLocation.Table("SVG ")))
-        return when (val result = SvgOpenTypeReader.validateIndex(svg, parsedFont.metadata.glyphCount, profile, parsedFont.metadata.unitsPerEm)) {
+        val palette = when (val result = readSvgPalette(profile, renderVariant, source)) {
+            is FontOperationResult.Success -> result.value
+            is FontOperationResult.Failure -> return result
+            is FontOperationResult.Cancelled -> return result
+        }
+        return SvgOpenTypeReader.read(
+            svg,
+            parsedFont.metadata.glyphCount,
+            profile,
+            parsedFont.metadata.unitsPerEm,
+            palette,
+            renderVariant.foregroundColor ?: GlyphColor(0, 0, 0),
+        )
+    }
+
+    private fun readMixedSvgSource(
+        profile: PaintGraphProfile,
+        renderVariant: FontRenderVariantSnapshot,
+    ): FontOperationResult<ColrV1SvgSource> {
+        val svgRecord = parsedFont.tableRecords["SVG "]
+            ?: return failure(FontError.UnsupportedRepresentationProfile("The font has no SVG table.", FontDiagnosticLocation.FaceId(faceId)))
+        if (svgRecord.length > profile.limits.maxSourceBytes.toLong()) {
+            return failure(FontError.ResourceLimitExceeded("SVG source-byte limit exceeded.", FontDiagnosticLocation.Table("SVG ")))
+        }
+        val source = resource.preparedFont.copySourceBytes()
+        val svg = slice(source, svgRecord)
+            ?: return failure(FontError.InvalidFontData("SVG table exceeds embedded source bytes.", FontDiagnosticLocation.Table("SVG ")))
+        val palette = when (val result = readSvgPalette(profile, renderVariant, source)) {
+            is FontOperationResult.Success -> result.value
+            is FontOperationResult.Failure -> return result
+            is FontOperationResult.Cancelled -> return result
+        }
+        return when (
+            val result = SvgOpenTypeReader.validateIndex(
+                svg,
+                parsedFont.metadata.glyphCount,
+                profile,
+                parsedFont.metadata.unitsPerEm,
+                palette,
+                renderVariant.foregroundColor ?: GlyphColor(0, 0, 0),
+            )
+        ) {
             is FontOperationResult.Success -> FontOperationResult.Success(
-                ColrV1SvgSource(svg, parsedFont.metadata.glyphCount, parsedFont.metadata.unitsPerEm),
+                ColrV1SvgSource(svg, parsedFont.metadata.glyphCount, parsedFont.metadata.unitsPerEm, palette, renderVariant.foregroundColor ?: GlyphColor(0, 0, 0)),
                 result.diagnostics,
             )
             is FontOperationResult.Failure -> result
