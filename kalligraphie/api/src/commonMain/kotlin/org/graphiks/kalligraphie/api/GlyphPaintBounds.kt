@@ -53,6 +53,13 @@ private class PaintEnvelope(private val nodes: List<GlyphPaintNode>) {
         when (val n = nodes[index]) {
             is GlyphPaintNode.SolidOutline -> unite(transform(matrix, n.outline.bounds))
             is GlyphPaintNode.Path -> unite(transform(matrix, n.path.bounds))
+            is GlyphPaintNode.StrokePath -> {
+                // The stroke extends half the width on each side of the path, in local space.
+                // Miter joins can reach further; the envelope stays conservative by rounding up.
+                val b = n.path.bounds
+                val half = kotlin.math.ceil(n.width / 2.0).toInt()
+                unite(transform(matrix, DesignBounds(b.minX - half, b.minY - half, b.maxX + half, b.maxY + half)))
+            }
             is GlyphPaintNode.Solid, is GlyphPaintNode.LinearGradient, is GlyphPaintNode.RadialGradient,
             is GlyphPaintNode.SweepGradient,
             -> {

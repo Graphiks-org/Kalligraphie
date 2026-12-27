@@ -276,6 +276,30 @@ public enum class GlyphPaintTransformKind {
     AFFINE,
 }
 
+/** Stroke line cap of a stroked portable path. */
+public enum class GlyphPaintStrokeLineCap {
+    /** The stroke ends exactly at the endpoint, with a flat edge. */
+    BUTT,
+
+    /** The stroke extends beyond the endpoint by half the stroke width, with a semicircular edge. */
+    ROUND,
+
+    /** The stroke extends beyond the endpoint by half the stroke width, with a flat edge. */
+    SQUARE,
+}
+
+/** Stroke line join of a stroked portable path. */
+public enum class GlyphPaintStrokeLineJoin {
+    /** The outer edges of the joined segments extend to a single point, limited by the miter limit. */
+    MITER,
+
+    /** The outer edges of the joined segments are connected by a circular arc. */
+    ROUND,
+
+    /** The outer edges of the joined segments are connected by a straight line. */
+    BEVEL,
+}
+
 /**
  * One immutable node in a portable glyph paint graph.
  *
@@ -304,6 +328,38 @@ public sealed interface GlyphPaintNode {
         public val color: GlyphColor,
     ) : GlyphPaintNode {
         override val children: List<Int> = emptyList()
+    }
+
+    /**
+     * Strokes one resolved portable path with a solid color.
+     *
+     * The stroke is centered on the path geometry: half the width lies on each side. The consumer
+     * applies [lineCap] at open contour endpoints, [lineJoin] at interior vertices, and [miterLimit]
+     * when [lineJoin] is [GlyphPaintStrokeLineJoin.MITER]. Requires paint schema 4 or later.
+     */
+    public data class StrokePath(
+        /** Path geometry to stroke. */
+        public val path: GlyphPaintPath,
+        /** Non-premultiplied stroke color. */
+        public val color: GlyphColor,
+        /** Stroke width in design units; must be finite and positive. */
+        public val width: Double,
+        /** Additional stroke opacity in the inclusive range `0.0..1.0`. */
+        public val opacity: Double = 1.0,
+        /** Cap applied at open contour endpoints. */
+        public val lineCap: GlyphPaintStrokeLineCap = GlyphPaintStrokeLineCap.BUTT,
+        /** Join applied at interior vertices. */
+        public val lineJoin: GlyphPaintStrokeLineJoin = GlyphPaintStrokeLineJoin.MITER,
+        /** Maximum miter length as a multiple of [width]; must be finite and at least 1. */
+        public val miterLimit: Double = 4.0,
+    ) : GlyphPaintNode {
+        override val children: List<Int> = emptyList()
+
+        init {
+            require(width.isFinite() && width > 0.0) { "width must be finite and positive." }
+            require(opacity.isFinite() && opacity in 0.0..1.0) { "opacity must be finite and between 0 and 1." }
+            require(miterLimit.isFinite() && miterLimit >= 1.0) { "miterLimit must be finite and at least 1." }
+        }
     }
 
     /** Supplies an unbounded solid paint for a surrounding paint operation. */
@@ -489,7 +545,7 @@ public enum class GlyphPaintOrigin {
  * discover an unsupported cyclic subgraph after a provider certifies this representation.
  * Schema 1 rejects empty groups; later schemas allow them to represent no paint. Schema 3 is the
  * first schema that can carry sRGB gradient interpolation, unpremultiplied gradient alpha
- * interpolation, or [GlyphPaintNode.PathClip].
+ * interpolation, or [GlyphPaintNode.PathClip]. Schema 4 adds [GlyphPaintNode.StrokePath].
  */
 public class GlyphPaintIR(
     /** Version of the graph schema. */
@@ -515,6 +571,9 @@ public class GlyphPaintIR(
             }
             require(schemaVersion >= 3 || node !is GlyphPaintNode.PathClip) {
                 "PathClip requires paint schema 3 or later."
+            }
+            require(schemaVersion >= 4 || node !is GlyphPaintNode.StrokePath) {
+                "StrokePath requires paint schema 4 or later."
             }
             require(schemaVersion >= 3 || node.gradientInterpolationSpace() != GlyphPaintInterpolationSpace.SRGB) {
                 "sRGB gradient interpolation requires paint schema 3 or later."

@@ -670,12 +670,22 @@ content, and unknown attributes on `svg`, `g` and `defs` are ignored, so
 documents produced by Inkscape and other editors are readable. DOCTYPE
 declarations and `&` entities remain rejected.
 
+The `style` attribute is read as CSS inline declarations (`name:value;…`);
+a declaration overrides the presentation attribute of the same name. Shapes
+accept solid-color strokes through `stroke`, `stroke-width`, `stroke-opacity`,
+`stroke-linecap` (`butt`, `round`, `square`), `stroke-linejoin` (`miter`,
+`round`, `bevel`), `stroke-miterlimit` and `stroke-dasharray="none"`. A shape
+with `fill="none"` and a visible stroke paints its stroke as a schema-4
+`StrokePath` node; fill and stroke paint as separate roots under a `Group`.
+Gradient stroke references and dash arrays other than `none` are unsupported.
+
 The subset does not support viewport-dependent user-space percentage
 coordinates or defaults, `rgba()` and eight-digit hex colors, `href` and `xlink:href` outside
 `use` and `image`, radial `fr`, non-concentric radial focus,
-`objectBoundingBox` gradient fills on `path`, CSS or `style` attributes, SVG
+`objectBoundingBox` gradient fills on `path`, CSS stylesheets or `style` attributes
+beyond inline declarations, SVG
 clipping beyond the exact single-child `userSpaceOnUse` subset above, masks,
-strokes, scripts, entities, animation, external resources, or unlisted
+gradient strokes, dash arrays, scripts, entities, animation, external resources, or unlisted
 elements and attributes on shapes and paint servers. Compression formats other than the permitted
 single-member gzip transport remain rejected.
 

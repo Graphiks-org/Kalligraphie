@@ -8,6 +8,9 @@ public enum class GlyphPaintNodeKind {
     /** A solid fill of one portable path that can contain cubic Bézier segments. */
     PATH,
 
+    /** A solid-color stroke of one portable path. Requires schema 4. */
+    STROKE_PATH,
+
     /** An ordered compositing group. */
     GROUP,
 
@@ -215,6 +218,11 @@ public class PaintGraphProfile(
                 "PathClip requires paint schema 3 or later."
             }
         }
+        if (schemaVersion < 4) {
+            require(GlyphPaintNodeKind.STROKE_PATH !in this.acceptedNodeKinds) {
+                "StrokePath requires paint schema 4 or later."
+            }
+        }
         if (schemaVersion == 2) {
             require(
                 this.acceptedGradientInterpolationSpaces.all { space ->
@@ -310,6 +318,10 @@ public class PaintGraphProfile(
                     paths += 1
                     if (!outlineProfile.acceptsPath(node.path)) return false
                 }
+                is GlyphPaintNode.StrokePath -> {
+                    paths += 1
+                    if (!outlineProfile.acceptsPath(node.path)) return false
+                }
                 is GlyphPaintNode.Group -> {
                     if (node.compositionMode !in acceptedCompositionModes) return false
                 }
@@ -372,6 +384,7 @@ public class PaintGraphProfile(
 private fun GlyphPaintNode.kind(): GlyphPaintNodeKind = when (this) {
     is GlyphPaintNode.SolidOutline -> GlyphPaintNodeKind.SOLID_OUTLINE
     is GlyphPaintNode.Path -> GlyphPaintNodeKind.PATH
+    is GlyphPaintNode.StrokePath -> GlyphPaintNodeKind.STROKE_PATH
     is GlyphPaintNode.Group -> GlyphPaintNodeKind.GROUP
     is GlyphPaintNode.Solid -> GlyphPaintNodeKind.SOLID
     is GlyphPaintNode.LinearGradient -> GlyphPaintNodeKind.LINEAR_GRADIENT
@@ -388,6 +401,7 @@ private fun GlyphPaintNodeKind.requiresSchemaTwo(): Boolean = when (this) {
     GlyphPaintNodeKind.PATH,
     GlyphPaintNodeKind.GROUP,
     -> false
+    GlyphPaintNodeKind.STROKE_PATH,
     GlyphPaintNodeKind.SOLID,
     GlyphPaintNodeKind.LINEAR_GRADIENT,
     GlyphPaintNodeKind.RADIAL_GRADIENT,
@@ -466,6 +480,7 @@ private fun GlyphPaintIR.hasBoundedRoot(): Boolean {
 private fun GlyphPaintNode.isBounded(bounded: ByteArray): Boolean = when (this) {
     is GlyphPaintNode.SolidOutline,
     is GlyphPaintNode.Path,
+    is GlyphPaintNode.StrokePath,
     is GlyphPaintNode.GlyphClip,
     is GlyphPaintNode.PathClip,
     -> true

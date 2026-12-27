@@ -21,6 +21,8 @@ import org.graphiks.kalligraphie.api.GlyphPaintOrigin
 import org.graphiks.kalligraphie.api.GlyphPaintPath
 import org.graphiks.kalligraphie.api.GlyphPaintPathCommand
 import org.graphiks.kalligraphie.api.GlyphPaintPoint
+import org.graphiks.kalligraphie.api.GlyphPaintStrokeLineCap
+import org.graphiks.kalligraphie.api.GlyphPaintStrokeLineJoin
 import org.graphiks.kalligraphie.api.GlyphRepresentation
 import org.graphiks.kalligraphie.api.PaintGraphProfile
 import kotlin.text.CharacterCodingException
@@ -130,9 +132,12 @@ public class SvgOpenTypeData internal constructor(
  * `font.svg.invalid-preserve-aspect-ratio`, `font.svg.invalid-viewport` and `font.svg.invalid-shape`; colors
  * report `font.svg.invalid-color` and `font.svg.unavailable-color`, identifiers `font.svg.invalid-id` and
  * `font.svg.duplicate-id`, references `font.svg.invalid-use` and `font.svg.circular-use`.
- * Scripts, network or external references, entities, animation, XML declarations, strokes,
- * masks, other SVG clipping forms, and every unlisted element or attribute are rejected before
- * any [SvgOpenTypeData] is returned.
+ * Scripts, network or external references, entities, animation, DOCTYPE declarations,
+ * gradient strokes, dash arrays, masks, other SVG clipping forms, and every unlisted element or
+ * attribute are rejected before any [SvgOpenTypeData] is returned. XML declarations, processing
+ * instructions and comments are stripped; foreign-namespace elements are skipped; the `style`
+ * attribute is read as CSS inline declarations; solid-color strokes normalize to schema-4
+ * `StrokePath` nodes.
  */
 @org.graphiks.kalligraphie.api.KalligraphieInternalApi
 public object SvgOpenTypeReader {
@@ -556,8 +561,19 @@ private class SvgDocumentParser(
                 }
                 continue
             }
-            val attributes = parseAttributes(content.substring(nameEnd))
+            val rawAttributes = parseAttributes(content.substring(nameEnd))
                 ?: return invalid("font.svg.invalid-attribute", "SVG attributes must be quoted and unique.")
+            // CSS inline declarations in `style` override presentation attributes of the same name.
+            val attributes = if (rawAttributes.containsKey("style")) {
+                val declared = parseStyleDeclarations(rawAttributes.getValue("style"))
+                    ?: return invalid("font.svg.invalid-style", "SVG style attribute is malformed.")
+                val merged = LinkedHashMap<String, String>(rawAttributes)
+                merged.remove("style")
+                for ((key, value) in declared) merged[key] = value
+                merged
+            } else {
+                rawAttributes
+            }
             when (name) {
                 "svg" -> {
                     if (rootSeen || stack.isNotEmpty() || selfClosing) {
@@ -1010,19 +1026,58 @@ private class SvgDocumentParser(
                         }
                     }
                     val fill = attributes["fill"] ?: "#000000"
-                    if (fill == "none") continue
-                    val solid = when (val parsed = parseSvgPaintColor(fill, colors)) {
-                        is FontOperationResult.Success -> parsed.value
-                        is FontOperationResult.Failure -> return parsed
-                        is FontOperationResult.Cancelled -> return parsed
+                    // Stroke attributes, as in paintShape.
+                    val strokeOpacity = parseSvgFraction(attributes.getOrElse("stroke-opacity") { "1" })
+                        ?.coerceIn(0.0, 1.0)
+                        ?: return invalid("font.svg.invalid-stroke-opacity", "SVG stroke opacity is invalid.")
+                    val stroke = attributes.getOrElse("stroke") { "none" }
+                    val strokeWidth = parseSvgNumber(attributes.getOrElse("stroke-width") { "1" })
+                        ?: return invalid("font.svg.invalid-stroke-width", "SVG stroke width is invalid.")
+                    if (strokeWidth < 0.0) return invalid("font.svg.invalid-stroke-width", "SVG stroke width must be non-negative.")
+                    val strokeLineCap = parseStrokeLineCap(attributes.getOrElse("stroke-linecap") { "butt" })
+                        ?: return invalid("font.svg.invalid-stroke-linecap", "SVG stroke linecap is invalid.")
+                    val strokeLineJoin = parseStrokeLineJoin(attributes.getOrElse("stroke-linejoin") { "miter" })
+                        ?: return invalid("font.svg.invalid-stroke-linejoin", "SVG stroke linejoin is invalid.")
+                    val strokeMiterLimit = parseSvgNumber(attributes.getOrElse("stroke-miterlimit") { "4" })
+                        ?: return invalid("font.svg.invalid-stroke-miterlimit", "SVG stroke miterlimit is invalid.")
+                    if (strokeMiterLimit < 1.0) return invalid("font.svg.invalid-stroke-miterlimit", "SVG stroke miterlimit must be at least 1.")
+                    val strokeDasharray = attributes.getOrElse("stroke-dasharray") { "none" }.trimSvgWhitespace()
+                    if (strokeDasharray != "none") {
+                        return unsupported("SVG stroke-dasharray other than none is not supported.")
                     }
-                    val gradient = if (solid == null) {
+
+                    val hasFill = fill != "none"
+                    val hasStroke = stroke != "none" && strokeWidth > 0.0
+                    if (!hasFill && !hasStroke) continue
+
+                    val solid = if (hasFill) {
+                        when (val parsed = parseSvgPaintColor(fill, colors)) {
+                            is FontOperationResult.Success -> parsed.value
+                            is FontOperationResult.Failure -> return parsed
+                            is FontOperationResult.Cancelled -> return parsed
+                        }
+                    } else {
+                        null
+                    }
+                    val gradient = if (hasFill && solid == null) {
                         val reference = parseLocalPaintReference(fill)
                             ?: return unsupported("SVG colors must be a hex triplet, a keyword, rgb(), currentColor or var().")
                         gradients[reference]
                             ?: return unsupported("SVG path gradient references must resolve to a preceding local definition.")
                     } else {
                         null
+                    }
+                    val strokeSolid = if (hasStroke) {
+                        when (val parsed = parseSvgPaintColor(stroke, colors)) {
+                            is FontOperationResult.Success -> parsed.value
+                            is FontOperationResult.Failure -> return parsed
+                            is FontOperationResult.Cancelled -> return parsed
+                        }
+                    } else {
+                        null
+                    }
+                    if (hasStroke && strokeSolid == null) {
+                        return unsupported("SVG stroke gradient references are not supported.")
                     }
                     val path = when (val parsed = parsePath(pathData, effective)) {
                         is FontOperationResult.Success -> parsed.value
@@ -1036,28 +1091,44 @@ private class SvgDocumentParser(
                         is FontOperationResult.Cancelled -> return materialized
                     }
                     val target = stack.last().glyphTargetId?.let(glyphs::get) ?: unassignedPaint
-                    if (solid != null) {
-                        if (fillOpacity != 0.0 && clip == null && !effective.preservesArea) continue
-                        target.appendSolidPath(
+                    if (hasFill) {
+                        if (solid != null) {
+                            if (fillOpacity != 0.0 && clip == null && !effective.preservesArea && !(hasStroke && strokeOpacity > 0.0)) continue
+                            target.appendSolidPath(
+                                path = path,
+                                color = solid,
+                                opacity = fillOpacity,
+                                clipPath = clip?.path,
+                                omitPaint = !effective.preservesArea || clip?.preservesArea == false,
+                                profile = profile,
+                            )?.let { failure -> return failure }
+                        } else {
+                            target.appendGradientPath(
+                                path = path,
+                                clipPath = clip?.path,
+                                clipPathPreservesArea = clip?.preservesArea != false,
+                                definition = checkNotNull(gradient).withFillOpacity(fillOpacity),
+                                rectangle = null,
+                                transform = effective,
+                                omitPaint = fillOpacity == 0.0,
+                                profile = profile,
+                            )?.let { failure -> return failure }
+                        }
+                    }
+                    if (hasStroke && strokeOpacity > 0.0) {
+                        target.appendStrokePath(
                             path = path,
-                            color = solid,
-                            opacity = fillOpacity,
+                            color = checkNotNull(strokeSolid),
+                            width = strokeWidth,
+                            opacity = strokeOpacity,
+                            lineCap = strokeLineCap,
+                            lineJoin = strokeLineJoin,
+                            miterLimit = strokeMiterLimit,
                             clipPath = clip?.path,
                             omitPaint = !effective.preservesArea || clip?.preservesArea == false,
                             profile = profile,
                         )?.let { failure -> return failure }
-                        continue
                     }
-                    target.appendGradientPath(
-                        path = path,
-                        clipPath = clip?.path,
-                        clipPathPreservesArea = clip?.preservesArea != false,
-                        definition = checkNotNull(gradient).withFillOpacity(fillOpacity),
-                        rectangle = null,
-                        transform = effective,
-                        omitPaint = fillOpacity == 0.0,
-                        profile = profile,
-                    )?.let { failure -> return failure }
                 }
 
                 "circle", "ellipse" -> {
@@ -1416,13 +1487,43 @@ private class SvgDocumentParser(
                     ?: return unsupported("SVG clip-path references must resolve to a preceding local clipPath definition.")
             }
         }
-        if (fill == "none") return FontOperationResult.Success(Unit)
-        val solid = when (val parsed = parseSvgPaintColor(fill, colors)) {
-            is FontOperationResult.Success -> parsed.value
-            is FontOperationResult.Failure -> return parsed
-            is FontOperationResult.Cancelled -> return parsed
+        // Stroke attributes. Only solid-color strokes are supported; gradient stroke references and
+        // dash arrays other than `none` are rejected.
+        val strokeOpacity = parseSvgFraction(attributes.getOrElse("stroke-opacity") { "1" })
+            ?.coerceIn(0.0, 1.0)
+            ?: return invalid("font.svg.invalid-stroke-opacity", "SVG stroke opacity is invalid.")
+        val stroke = attributes.getOrElse("stroke") { "none" }
+        val strokeWidth = parseSvgNumber(attributes.getOrElse("stroke-width") { "1" })
+            ?: return invalid("font.svg.invalid-stroke-width", "SVG stroke width is invalid.")
+        if (strokeWidth < 0.0) return invalid("font.svg.invalid-stroke-width", "SVG stroke width must be non-negative.")
+        val strokeLineCap = parseStrokeLineCap(attributes.getOrElse("stroke-linecap") { "butt" })
+            ?: return invalid("font.svg.invalid-stroke-linecap", "SVG stroke linecap is invalid.")
+        val strokeLineJoin = parseStrokeLineJoin(attributes.getOrElse("stroke-linejoin") { "miter" })
+            ?: return invalid("font.svg.invalid-stroke-linejoin", "SVG stroke linejoin is invalid.")
+        val strokeMiterLimit = parseSvgNumber(attributes.getOrElse("stroke-miterlimit") { "4" })
+            ?: return invalid("font.svg.invalid-stroke-miterlimit", "SVG stroke miterlimit is invalid.")
+        if (strokeMiterLimit < 1.0) return invalid("font.svg.invalid-stroke-miterlimit", "SVG stroke miterlimit must be at least 1.")
+        val strokeDasharray = attributes.getOrElse("stroke-dasharray") { "none" }.trimSvgWhitespace()
+        if (strokeDasharray != "none") {
+            return unsupported("SVG stroke-dasharray other than none is not supported.")
         }
-        val gradient = if (solid == null) {
+
+        val hasFill = fill != "none"
+        val hasStroke = stroke != "none" && strokeWidth > 0.0
+        if (!hasFill && !hasStroke) return FontOperationResult.Success(Unit)
+
+        // Resolve the fill paint. The reference is validated even when fill-opacity is zero:
+        // an unresolvable reference is invalid data, not an invisible shape.
+        val solid = if (hasFill) {
+            when (val parsed = parseSvgPaintColor(fill, colors)) {
+                is FontOperationResult.Success -> parsed.value
+                is FontOperationResult.Failure -> return parsed
+                is FontOperationResult.Cancelled -> return parsed
+            }
+        } else {
+            null
+        }
+        val gradient = if (hasFill && solid == null) {
             val reference = parseLocalPaintReference(fill)
                 ?: return unsupported("SVG colors must be a hex triplet, a keyword, rgb(), currentColor or var().")
             gradients[reference]
@@ -1430,9 +1531,27 @@ private class SvgDocumentParser(
         } else {
             null
         }
+
+        // Resolve the stroke paint. Only solid-color strokes are supported.
+        val strokeSolid = if (hasStroke) {
+            when (val parsed = parseSvgPaintColor(stroke, colors)) {
+                is FontOperationResult.Success -> parsed.value
+                is FontOperationResult.Failure -> return parsed
+                is FontOperationResult.Cancelled -> return parsed
+            }
+        } else {
+            null
+        }
+        if (hasStroke && strokeSolid == null) {
+            return unsupported("SVG stroke gradient references are not supported.")
+        }
+
         if (empty) return FontOperationResult.Success(Unit)
         val transform = element.transform
-        if (fillOpacity != 0.0 && clipPath == null && !transform.preservesArea) return FontOperationResult.Success(Unit)
+        // A singular transform with no clip makes the shape invisible; skip only when some paint
+        // would actually be emitted. Zero-opacity paints still validate the path and the profile.
+        val anyPaintVisible = (hasFill && fillOpacity > 0.0) || (hasStroke && strokeOpacity > 0.0)
+        if (anyPaintVisible && clipPath == null && !transform.preservesArea) return FontOperationResult.Success(Unit)
         val path = when (val result = materialize(transform)) {
             is FontOperationResult.Success -> result.value
             is FontOperationResult.Failure -> return result
@@ -1445,28 +1564,50 @@ private class SvgDocumentParser(
             is FontOperationResult.Cancelled -> return materialized
         }
         val target = element.glyphTargetId?.let(glyphs::get) ?: unassignedPaint
-        val failure = if (solid != null) {
-            target.appendSolidPath(
-                path = path,
-                color = solid,
-                opacity = fillOpacity,
-                clipPath = clip?.path,
-                omitPaint = !transform.preservesArea || clip?.preservesArea == false,
-                profile = profile,
-            )
-        } else {
-            target.appendGradientPath(
-                path = path,
-                clipPath = clip?.path,
-                clipPathPreservesArea = clip?.preservesArea != false,
-                definition = checkNotNull(gradient).withFillOpacity(fillOpacity),
-                rectangle = rectangle,
-                transform = transform,
-                omitPaint = fillOpacity == 0.0,
-                profile = profile,
-            )
+        val omitPaint = !transform.preservesArea || clip?.preservesArea == false
+
+        if (hasFill) {
+            val failure = if (solid != null) {
+                target.appendSolidPath(
+                    path = path,
+                    color = solid,
+                    opacity = fillOpacity,
+                    clipPath = clip?.path,
+                    omitPaint = omitPaint,
+                    profile = profile,
+                )
+            } else {
+                target.appendGradientPath(
+                    path = path,
+                    clipPath = clip?.path,
+                    clipPathPreservesArea = clip?.preservesArea != false,
+                    definition = checkNotNull(gradient).withFillOpacity(fillOpacity),
+                    rectangle = rectangle,
+                    transform = transform,
+                    omitPaint = fillOpacity == 0.0,
+                    profile = profile,
+                )
+            }
+            if (failure != null) return failure
         }
-        return if (failure == null) FontOperationResult.Success(Unit) else failure
+
+        if (hasStroke && strokeOpacity > 0.0) {
+            val failure = target.appendStrokePath(
+                path = path,
+                color = checkNotNull(strokeSolid),
+                width = strokeWidth,
+                opacity = strokeOpacity,
+                lineCap = strokeLineCap,
+                lineJoin = strokeLineJoin,
+                miterLimit = strokeMiterLimit,
+                clipPath = clip?.path,
+                omitPaint = omitPaint,
+                profile = profile,
+            )
+            if (failure != null) return failure
+        }
+
+        return FontOperationResult.Success(Unit)
     }
 
     private fun registerGlyphTarget(glyphId: Int): Boolean {
@@ -1957,6 +2098,58 @@ private class SvgGlyphPaintBuilder {
         pathCount += 1 + clipIncrement
         clipCount += shapeClipIncrement + clipIncrement
         deepestRoot = maxOf(deepestRoot, 1 + shapeClipIncrement + clipIncrement)
+        return null
+    }
+
+    fun appendStrokePath(
+        path: GlyphPaintPath,
+        color: GlyphColor,
+        width: Double,
+        opacity: Double = 1.0,
+        lineCap: GlyphPaintStrokeLineCap = GlyphPaintStrokeLineCap.BUTT,
+        lineJoin: GlyphPaintStrokeLineJoin = GlyphPaintStrokeLineJoin.MITER,
+        miterLimit: Double = 4.0,
+        clipPath: GlyphPaintPath? = null,
+        omitPaint: Boolean = false,
+        profile: PaintGraphProfile,
+    ): FontOperationResult.Failure? {
+        if (profile.schemaVersion < 4 || GlyphPaintNodeKind.STROKE_PATH !in profile.acceptedNodeKinds) {
+            return unsupported("The selected paint profile does not accept SVG stroke paints.")
+        }
+        pathLimitFailure(path, profile)?.let { return it }
+        if (!path.fits(profile) || clipPath?.fits(profile) == false) {
+            return limit("SVG paint graph exceeds the selected outline resource limits.")
+        }
+        val clipIncrement = if (clipPath == null) 0 else 1
+        projectedLimitFailure(
+            additionalNodes = 1 + clipIncrement,
+            additionalReferences = clipIncrement,
+            additionalPaths = 1 + clipIncrement,
+            additionalGradients = 0,
+            additionalColorStops = 0,
+            additionalTransforms = 0,
+            additionalClips = clipIncrement,
+            rootDepth = 1 + clipIncrement,
+            profile = profile,
+        )?.let { return it }
+        if (omitPaint || opacity == 0.0) return null
+        nodes += GlyphPaintNode.StrokePath(
+            path = path,
+            color = color,
+            width = width,
+            opacity = opacity,
+            lineCap = lineCap,
+            lineJoin = lineJoin,
+            miterLimit = miterLimit,
+        )
+        if (clipPath != null) {
+            nodes += GlyphPaintNode.PathClip(clipPath, nodes.lastIndex)
+        }
+        roots += nodes.lastIndex
+        internalReferences += clipIncrement
+        pathCount += 1 + clipIncrement
+        clipCount += clipIncrement
+        deepestRoot = maxOf(deepestRoot, 1 + clipIncrement)
         return null
     }
 
@@ -3071,6 +3264,24 @@ private fun multiplySignificands(first: ULong, second: ULong): Unsigned128 {
     )
 }
 
+/** Parses CSS inline declarations of a `style` attribute: `name:value;name:value`. */
+private fun parseStyleDeclarations(source: String): Map<String, String>? {
+    val declarations = linkedMapOf<String, String>()
+    for (declaration in source.split(';')) {
+        val trimmed = declaration.trim()
+        if (trimmed.isEmpty()) continue
+        val colon = trimmed.indexOf(':')
+        if (colon <= 0) return null
+        val name = trimmed.substring(0, colon).trim()
+        val value = trimmed.substring(colon + 1).trim()
+        if (name.isEmpty() || value.isEmpty()) return null
+        if (name.any { character -> !(character.isLetterOrDigit() || character == '-') }) return null
+        if (value.contains('<') || value.contains('&')) return null
+        if (declarations.put(name, value) != null) return null
+    }
+    return declarations
+}
+
 private fun parseAttributes(source: String): Map<String, String>? {
     val attributes = linkedMapOf<String, String>()
     var index = 0
@@ -3214,6 +3425,20 @@ private fun parseSvgFractionWithLexicalSignificance(value: String): ParsedSvgNum
 
 private fun parseObjectBoundingBoxCoordinate(value: String): Double? = parseSvgFraction(value)
 
+private fun parseStrokeLineCap(value: String): GlyphPaintStrokeLineCap? = when (value.trimSvgWhitespace()) {
+    "butt" -> GlyphPaintStrokeLineCap.BUTT
+    "round" -> GlyphPaintStrokeLineCap.ROUND
+    "square" -> GlyphPaintStrokeLineCap.SQUARE
+    else -> null
+}
+
+private fun parseStrokeLineJoin(value: String): GlyphPaintStrokeLineJoin? = when (value.trimSvgWhitespace()) {
+    "miter" -> GlyphPaintStrokeLineJoin.MITER
+    "round" -> GlyphPaintStrokeLineJoin.ROUND
+    "bevel" -> GlyphPaintStrokeLineJoin.BEVEL
+    else -> null
+}
+
 private fun parseUserSpaceCoordinate(value: String?, name: String): FontOperationResult<Double> {
     if (value == null) {
         return unsupported("$name uses a viewport-dependent default outside the supported subset.")
@@ -3294,12 +3519,16 @@ private const val DOCUMENT_LIST_HEADER_LENGTH: Int = 2
 private const val DOCUMENT_RECORD_LENGTH: Int = 12
 private const val SVG_NAMESPACE: String = "http://www.w3.org/2000/svg"
 private const val XLINK_NAMESPACE: String = "http://www.w3.org/1999/xlink"
-private val PATH_ATTRIBUTES: Set<String> = setOf("d", "fill", "fill-opacity", "clip-path", "transform", "id")
-private val RECT_ATTRIBUTES: Set<String> = setOf("x", "y", "width", "height", "fill", "fill-opacity", "clip-path", "transform", "id")
-private val POLYGON_ATTRIBUTES: Set<String> = setOf("points", "fill", "fill-opacity", "clip-path", "transform", "id")
-private val LINE_ATTRIBUTES: Set<String> = setOf("x1", "y1", "x2", "y2", "fill", "fill-opacity", "clip-path", "transform", "id")
-private val CIRCLE_ATTRIBUTES: Set<String> = setOf("cx", "cy", "r", "fill", "fill-opacity", "clip-path", "transform", "id")
-private val ELLIPSE_ATTRIBUTES: Set<String> = setOf("cx", "cy", "rx", "ry", "fill", "fill-opacity", "clip-path", "transform", "id")
+private val STROKE_ATTRIBUTES: Set<String> = setOf(
+    "stroke", "stroke-width", "stroke-opacity",
+    "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray",
+)
+private val PATH_ATTRIBUTES: Set<String> = setOf("d", "fill", "fill-opacity", "clip-path", "transform", "id", "opacity") + STROKE_ATTRIBUTES
+private val RECT_ATTRIBUTES: Set<String> = setOf("x", "y", "width", "height", "rx", "ry", "fill", "fill-opacity", "clip-path", "transform", "id", "opacity") + STROKE_ATTRIBUTES
+private val POLYGON_ATTRIBUTES: Set<String> = setOf("points", "fill", "fill-opacity", "clip-path", "transform", "id", "opacity") + STROKE_ATTRIBUTES
+private val LINE_ATTRIBUTES: Set<String> = setOf("x1", "y1", "x2", "y2", "fill", "fill-opacity", "clip-path", "transform", "id", "opacity") + STROKE_ATTRIBUTES
+private val CIRCLE_ATTRIBUTES: Set<String> = setOf("cx", "cy", "r", "fill", "fill-opacity", "clip-path", "transform", "id", "opacity") + STROKE_ATTRIBUTES
+private val ELLIPSE_ATTRIBUTES: Set<String> = setOf("cx", "cy", "rx", "ry", "fill", "fill-opacity", "clip-path", "transform", "id", "opacity") + STROKE_ATTRIBUTES
 private val CLIP_PATH_ATTRIBUTES: Set<String> = setOf("id", "clipPathUnits", "transform")
 private val CLIP_PATH_CHILD_PATH_ATTRIBUTES: Set<String> = setOf("d", "transform")
 private val CLIP_PATH_CHILD_RECT_ATTRIBUTES: Set<String> = setOf("x", "y", "width", "height", "transform")

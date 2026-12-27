@@ -764,14 +764,25 @@ ignorés avec leur contenu, et les attributs inconnus sur `svg`, `g` et `defs`
 sont ignorés : les documents produits par Inkscape et d’autres éditeurs sont
 lisibles. Les déclarations DOCTYPE et les entités `&` restent refusées.
 
+L’attribut `style` est lu comme des déclarations CSS en ligne
+(`nom:valeur;…`) ; une déclaration remplace l’attribut de présentation de même
+nom. Les formes acceptent les contours tracés à couleur unie via `stroke`,
+`stroke-width`, `stroke-opacity`, `stroke-linecap` (`butt`, `round`, `square`),
+`stroke-linejoin` (`miter`, `round`, `bevel`), `stroke-miterlimit` et
+`stroke-dasharray="none"`. Une forme avec `fill="none"` et un contour visible
+peint son contour comme un nœud `StrokePath` de schéma 4 ; le remplissage et le
+contour peignent comme des racines séparées sous un `Group`. Les références de
+dégradé pour le contour et les tableaux de tirets autres que `none` ne sont pas
+pris en charge.
+
 Le sous-ensemble ne prend pas en charge les coordonnées en
 pourcentage ou valeurs par défaut de l’espace utilisateur qui dépendent du
 viewport, `rgba()` et l’hexadécimal à huit chiffres, `href` et `xlink:href` hors de
 `use` et `image`, le rayon focal `fr`, les foyers
-radiaux non concentriques, les gradients `objectBoundingBox` sur `path`, CSS ou
-les attributs `style`, les découpes SVG hors du sous-ensemble exact
-`userSpaceOnUse` à enfant unique décrit ci-dessus, les masques, contours tracés,
-scripts, entités, animations, ressources externes, ni les éléments et attributs
+radiaux non concentriques, les gradients `objectBoundingBox` sur `path`, les feuilles
+de style CSS ou les attributs `style` au-delà des déclarations en ligne, les découpes SVG hors du sous-ensemble exact
+`userSpaceOnUse` à enfant unique décrit ci-dessus, les masques, contours à dégradé,
+tableaux de tirets, scripts, entités, animations, ressources externes, ni les éléments et attributs
 non déclarés sur les formes et les serveurs de peinture. Les formats de compression autres que le transport gzip
 mono-membre autorisé restent refusés.
 
