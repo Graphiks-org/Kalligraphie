@@ -429,17 +429,62 @@ private class SvgDocumentParser(
     private var pendingClipPath: SvgClipPathBuilder? = null
 
     fun parse(xml: String): FontOperationResult<ParsedSvgDocument> {
-        if (xml.contains("<!") || xml.contains("<?") || xml.contains('&')) {
-            return unsupported("SVG declarations, entities, and processing instructions are not supported.")
+        val preprocessed = when (val result = preprocessXml(xml)) {
+            is FontOperationResult.Success -> result.value
+            is FontOperationResult.Failure -> return result
+            is FontOperationResult.Cancelled -> return result
         }
         rootSeen = false
         val stack = ArrayDeque<SvgElement>()
-        when (val result = parseRange(xml, 0, xml.length, stack)) {
+        when (val result = parseRange(preprocessed, 0, preprocessed.length, stack)) {
             is FontOperationResult.Success -> Unit
             is FontOperationResult.Failure -> return result
             is FontOperationResult.Cancelled -> return result
         }
         return finish(stack)
+    }
+
+    /**
+     * Strips XML declarations, processing instructions and comments from [xml]. DOCTYPE and other
+     * declaration markup are rejected: they can carry external references the reader does not control.
+     * Entities (`&…;`) are still rejected, as before, in attribute values and text content.
+     */
+    private fun preprocessXml(xml: String): FontOperationResult<String> {
+        if (!xml.contains("<")) return FontOperationResult.Success(xml)
+        val output = StringBuilder(xml.length)
+        var cursor = 0
+        while (cursor < xml.length) {
+            val nextTag = xml.indexOf('<', cursor)
+            if (nextTag < 0) {
+                output.append(xml, cursor, xml.length)
+                break
+            }
+            output.append(xml, cursor, nextTag)
+            when {
+                xml.startsWith("<!--", nextTag) -> {
+                    val end = xml.indexOf("-->", nextTag + 4)
+                    if (end < 0) return invalid("font.svg.truncated-xml", "SVG comment is truncated.")
+                    cursor = end + 3
+                }
+                xml.startsWith("<?", nextTag) -> {
+                    val end = xml.indexOf("?>", nextTag + 2)
+                    if (end < 0) return invalid("font.svg.truncated-xml", "SVG processing instruction is truncated.")
+                    cursor = end + 2
+                }
+                xml.startsWith("<!", nextTag) -> {
+                    return unsupported("SVG DOCTYPE and declaration markup are not supported.")
+                }
+                else -> {
+                    output.append('<')
+                    cursor = nextTag + 1
+                }
+            }
+        }
+        val stripped = output.toString()
+        if (stripped.contains('&')) {
+            return unsupported("SVG entities are not supported.")
+        }
+        return FontOperationResult.Success(stripped)
     }
 
     /**
@@ -496,6 +541,14 @@ private class SvgDocumentParser(
                 }
                 continue
             }
+            if (':' in name && !name.startsWith("xlink:")) {
+                // A foreign-namespace element (dc:, cc:, rdf:, sodipodi:, inkscape:, …): its source is
+                // skipped, nothing of it is read. Only xlink: is recognised, on `use` and `image` href.
+                if (!selfClosing) {
+                    cursor = skipElement(xml, endTag + 1, to, name) ?: return invalid("font.svg.truncated-xml", "SVG markup is truncated.")
+                }
+                continue
+            }
             if (expansionDepth > 0 && name in DEFINITION_ELEMENTS) {
                 // A definition was registered where it stands: an expansion reads nothing of it again.
                 if (!selfClosing) {
@@ -510,9 +563,8 @@ private class SvgDocumentParser(
                     if (rootSeen || stack.isNotEmpty() || selfClosing) {
                         return unsupported("Only one non-empty root svg element with declared attributes is supported.")
                     }
-                    if (attributes.keys.any { key -> key !in SVG_ATTRIBUTES }) {
-                        return unsupported("SVG root attributes other than xmlns, xmlns:xlink, version, id, viewBox, width, height and preserveAspectRatio are not supported.")
-                    }
+                    // Unknown root attributes (including further xmlns:prefix declarations) are tolerated
+                    // and ignored: only the known ones are read.
                     if (attributes["xmlns"] != SVG_NAMESPACE) return unsupported("SVG root must declare the SVG namespace.")
                     attributes["xmlns:xlink"]?.let { declared ->
                         if (declared != XLINK_NAMESPACE) {
@@ -538,10 +590,9 @@ private class SvgDocumentParser(
                 "g" -> {
                     if (
                         !acceptsReusableChild(stack.lastOrNull()?.name, attributes) ||
-                        selfClosing ||
-                        attributes.keys.any { key -> key !in GROUP_ATTRIBUTES }
+                        selfClosing
                     ) {
-                        return unsupported(misplacedElement(stack.lastOrNull()?.name, "SVG group attributes other than transform and id are not supported."))
+                        return unsupported(misplacedElement(stack.lastOrNull()?.name, "SVG group must be a non-empty child of a paint container."))
                     }
                     if (stack.size + 1 > profile.limits.maxDepth) return limit("SVG nesting-depth limit exceeded.")
                     val id = attributes["id"].takeIf { expansionDepth == 0 }
@@ -593,12 +644,10 @@ private class SvgDocumentParser(
                 }
 
                 "defs" -> {
-                    if (
-                        stack.lastOrNull()?.name !in PAINT_CONTAINER_ELEMENTS ||
-                        attributes.isNotEmpty()
-                    ) {
-                        return unsupported("SVG defs must be an attribute-free child of svg or g.")
+                    if (stack.lastOrNull()?.name !in PAINT_CONTAINER_ELEMENTS) {
+                        return unsupported("SVG defs must be a child of svg or g.")
                     }
+                    // An id on defs is tolerated (it names the definition container); other attributes are ignored.
                     if (!selfClosing) {
                         if (stack.size + 1 > profile.limits.maxDepth) return limit("SVG nesting-depth limit exceeded.")
                         stack.addLast(SvgElement("defs", AffineTransform.identity, null))
@@ -3245,8 +3294,6 @@ private const val DOCUMENT_LIST_HEADER_LENGTH: Int = 2
 private const val DOCUMENT_RECORD_LENGTH: Int = 12
 private const val SVG_NAMESPACE: String = "http://www.w3.org/2000/svg"
 private const val XLINK_NAMESPACE: String = "http://www.w3.org/1999/xlink"
-private val SVG_ATTRIBUTES: Set<String> = setOf("xmlns", "xmlns:xlink", "version", "id", "viewBox", "width", "height", "preserveAspectRatio")
-private val GROUP_ATTRIBUTES: Set<String> = setOf("transform", "id")
 private val PATH_ATTRIBUTES: Set<String> = setOf("d", "fill", "fill-opacity", "clip-path", "transform", "id")
 private val RECT_ATTRIBUTES: Set<String> = setOf("x", "y", "width", "height", "fill", "fill-opacity", "clip-path", "transform", "id")
 private val POLYGON_ATTRIBUTES: Set<String> = setOf("points", "fill", "fill-opacity", "clip-path", "transform", "id")

@@ -757,6 +757,13 @@ externe ou contenant autrement une URI échoue avant la publication d’une
 ressource, même si la forme référente ne devait ensuite produire aucune encre.
 Une entrée mal formée ou non prise en charge ne publie jamais de graphe partiel.
 
+Les déclarations XML (`<?xml…?>`), instructions de traitement (`<?…?>`) et
+commentaires (`<!--…-->`) sont retirés avant l’analyse. Les éléments d’un
+namespace étranger (`dc:`, `cc:`, `rdf:`, `sodipodi:`, `inkscape:`, …) sont
+ignorés avec leur contenu, et les attributs inconnus sur `svg`, `g` et `defs`
+sont ignorés : les documents produits par Inkscape et d’autres éditeurs sont
+lisibles. Les déclarations DOCTYPE et les entités `&` restent refusées.
+
 Le sous-ensemble ne prend pas en charge les coordonnées en
 pourcentage ou valeurs par défaut de l’espace utilisateur qui dépendent du
 viewport, `rgba()` et l’hexadécimal à huit chiffres, `href` et `xlink:href` hors de
@@ -765,7 +772,7 @@ radiaux non concentriques, les gradients `objectBoundingBox` sur `path`, CSS ou
 les attributs `style`, les découpes SVG hors du sous-ensemble exact
 `userSpaceOnUse` à enfant unique décrit ci-dessus, les masques, contours tracés,
 scripts, entités, animations, ressources externes, ni les éléments et attributs
-non déclarés. Les formats de compression autres que le transport gzip
+non déclarés sur les formes et les serveurs de peinture. Les formats de compression autres que le transport gzip
 mono-membre autorisé restent refusés.
 
 ### Schémas de graphe de peinture et COLR version 1 statique

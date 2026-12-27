@@ -131,6 +131,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The documentation site now embeds the API reference for the Kalligraphie modules.
 
 ### Added
+- `:kalligraphie:font:sfnt` tolerates XML declarations (`<?xml…?>`), processing instructions (`<?…?>`) and
+  comments (`<!--…-->`) in SVG-in-OpenType documents: they are stripped before parsing. Foreign-namespace
+  elements (`dc:`, `cc:`, `rdf:`, `sodipodi:`, `inkscape:`, …) are skipped, unknown attributes on `svg`, `g`
+  and `defs` are ignored, and `defs` accepts an `id`. DOCTYPE declarations and `&` entities remain rejected.
+  Documents produced by Inkscape and other editors are now readable.
 - `:kalligraphie:font:sfnt` accepts `use` in SVG-in-OpenType documents, replaying a preceding identified element
   with its `x`, `y` and `transform`. Each `use` counts as one authored transform operation and the bytes it replays
   are charged to the decoded-byte limit; at most 64 expansions nest; a circular chain is invalid data
