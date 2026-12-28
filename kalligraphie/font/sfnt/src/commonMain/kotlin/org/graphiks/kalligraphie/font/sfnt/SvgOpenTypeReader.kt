@@ -138,7 +138,8 @@ public class SvgOpenTypeData internal constructor(
  * definition elements keep strict attribute whitelists. XML declarations, processing
  * instructions and comments are stripped; foreign-namespace elements are skipped; the `style`
  * attribute is read as CSS inline declarations; solid-color strokes normalize to schema-4
- * `StrokePath` nodes.
+ * `StrokePath` nodes; group `opacity` normalizes to a `Composite` with `DESTINATION_IN` over a
+ * `Solid` mask.
  */
 @org.graphiks.kalligraphie.api.KalligraphieInternalApi
 public object SvgOpenTypeReader {
@@ -481,6 +482,17 @@ private class SvgDocumentParser(
      */
     private val standaloneBuilder: SvgGlyphPaintBuilder? = if (standalone) SvgGlyphPaintBuilder() else null
     private val unassignedPaint: SvgGlyphPaintBuilder get() = standaloneBuilder ?: SvgGlyphPaintBuilder()
+    /**
+     * The builder an element with [glyphTargetId] writes to. In the OpenType route without a glyph
+     * target, and outside the standalone route, this is a throwaway: paint outside any glyph target is
+     * validated then discarded, so group opacity there is a no-op.
+     */
+    private fun targetBuilder(glyphTargetId: Int?): SvgGlyphPaintBuilder =
+        glyphTargetId?.let(glyphs::get) ?: unassignedPaint
+
+    /** Whether [glyphTargetId] writes to a persistent builder whose nodes can be wrapped on close. */
+    private fun hasPersistentBuilder(glyphTargetId: Int?): Boolean =
+        glyphTargetId != null || standaloneBuilder != null
     /** The root `svg` was met. */
     private var rootSeen = false
     /** The source of every identified element of the document, by identifier, in document order. */
@@ -617,6 +629,13 @@ private class SvgDocumentParser(
                 if (closing.id != null && expansionDepth == 0) {
                     captured[closing.id] = SvgCaptured(closing.start, endTag + 1)
                 }
+                if (closing.name == "g" && closing.opacity < 1.0 && closing.groupStartRootCount >= 0) {
+                    targetBuilder(closing.glyphTargetId).wrapGroupSince(
+                        closing.groupStartRootCount,
+                        closing.opacity,
+                        profile,
+                    )?.let { failure -> return failure }
+                }
                 stack.removeLast()
                 continue
             }
@@ -722,6 +741,9 @@ private class SvgDocumentParser(
                     } else {
                         AffineTransform.identity
                     }
+                    val opacity = parseSvgFraction(attributes.getOrElse("opacity") { "1" })
+                        ?.coerceIn(0.0, 1.0)
+                        ?: return invalid("font.svg.invalid-opacity", "SVG group opacity is invalid.")
                     val transform = if (targetGlyphId != null) {
                         local
                     } else {
@@ -734,13 +756,18 @@ private class SvgDocumentParser(
                             )
                         }
                     }
+                    val effectiveGlyphTargetId = targetGlyphId ?: parent.glyphTargetId
+                    val trackOpacity = opacity < 1.0 && hasPersistentBuilder(effectiveGlyphTargetId)
+                    val builder = if (trackOpacity) targetBuilder(effectiveGlyphTargetId) else null
                     stack.addLast(
                         SvgElement(
                             "g",
                             transform,
-                            targetGlyphId ?: parent.glyphTargetId,
+                            effectiveGlyphTargetId,
                             id,
                             nextTag,
+                            opacity,
+                            builder?.rootCount ?: -1,
                         ),
                     )
                 }
@@ -2065,6 +2092,10 @@ private data class SvgElement(
     val id: String? = null,
     /** Where the element's start tag begins, to keep its source when it closes. */
     val start: Int = 0,
+    /** Group opacity from the `opacity` attribute; `1.0` when absent. */
+    val opacity: Double = 1.0,
+    /** Root count of the target builder when this group opened; `-1` when opacity is 1.0. */
+    val groupStartRootCount: Int = -1,
 )
 
 /** The source of an identified element, from its start tag to its end tag: what a `use` replays. */
@@ -2505,6 +2536,55 @@ private class SvgGlyphPaintBuilder {
         } else {
             unsupported("SVG paint graph exceeds the selected profile.")
         }
+    }
+
+    /** Root count of the builder, to mark where an opacity group starts. */
+    val rootCount: Int get() = roots.size
+
+    /**
+     * Wraps every root added since [startRootIndex] in a group-opacity composite: the roots are grouped
+     * under `SOURCE_OVER`, then a `Solid` mask at [opacity] is composited with `DESTINATION_IN`, which
+     * multiplies the group's alpha by [opacity]. This is the portable equivalent of a renderer saving a
+     * layer, painting the children at full opacity, and restoring with the group alpha.
+     */
+    fun wrapGroupSince(
+        startRootIndex: Int,
+        opacity: Double,
+        profile: PaintGraphProfile,
+    ): FontOperationResult.Failure? {
+        if (opacity >= 1.0 || startRootIndex >= roots.size) return null
+        if (GlyphPaintNodeKind.SOLID !in profile.acceptedNodeKinds ||
+            GlyphPaintNodeKind.COMPOSITE !in profile.acceptedNodeKinds ||
+            GlyphPaintNodeKind.GROUP !in profile.acceptedNodeKinds
+        ) {
+            return unsupported("The selected paint profile does not accept SVG group opacity.")
+        }
+        if (GlyphPaintCompositionMode.DESTINATION_IN !in profile.acceptedCompositionModes) {
+            return unsupported("The selected paint profile does not accept SVG group opacity.")
+        }
+        val groupRoots = roots.subList(startRootIndex, roots.size).toList()
+        val groupedRoot = if (groupRoots.size == 1) {
+            groupRoots.single()
+        } else {
+            nodes += GlyphPaintNode.Group(groupRoots, GlyphPaintCompositionMode.SOURCE_OVER)
+            nodes.lastIndex
+        }
+        nodes += GlyphPaintNode.Solid(GlyphColor(255, 255, 255), opacity)
+        val maskIndex = nodes.lastIndex
+        nodes += GlyphPaintNode.Composite(
+            source = maskIndex,
+            backdrop = groupedRoot,
+            mode = GlyphPaintCompositionMode.DESTINATION_IN,
+        )
+        val compositeIndex = nodes.lastIndex
+        repeat(roots.size - startRootIndex) { roots.removeAt(roots.lastIndex) }
+        roots += compositeIndex
+        internalReferences += 2
+        deepestRoot = maxOf(deepestRoot, 3)
+        if (nodes.size > profile.limits.maxNodes) {
+            return limit("SVG paint graph exceeds the selected node limit.")
+        }
+        return null
     }
 
     private fun pathLimitFailure(path: GlyphPaintPath, profile: PaintGraphProfile): FontOperationResult.Failure? =
