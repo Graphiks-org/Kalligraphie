@@ -10,6 +10,8 @@ import org.graphiks.kalligraphie.api.GlyphPaintCompositionMode
 import org.graphiks.kalligraphie.api.GlyphPaintNode
 import org.graphiks.kalligraphie.api.GlyphPaintNodeKind
 import org.graphiks.kalligraphie.api.GlyphPaintPathCommand
+import org.graphiks.kalligraphie.api.GlyphPaintStrokeLineCap
+import org.graphiks.kalligraphie.api.GlyphPaintStrokeLineJoin
 import org.graphiks.kalligraphie.api.OutlineProfile
 import org.graphiks.kalligraphie.api.PaintGraphLimits
 import org.graphiks.kalligraphie.api.PaintGraphProfile
@@ -355,6 +357,161 @@ class SvgOpenTypeReaderTest {
         assertIs<FontError.UnsupportedRepresentationProfile>(failure.error)
     }
 
+    @Test
+    fun acceptsStyleAttributeWithFillDeclaration() {
+        val result = SvgOpenTypeReader.read(
+            svgTable("<svg xmlns=\"http://www.w3.org/2000/svg\" id=\"glyph1\"><path style=\"fill:#112233\" d=\"M0 0L1 0Z\"/></svg>"),
+            glyphCount = 2,
+            profile = profile(),
+            unitsPerEm = 1000,
+        )
+
+        val data = assertIs<FontOperationResult.Success<SvgOpenTypeData>>(result).value
+        val paint = assertIs<SvgGlyphPaint.Paint>(data.glyphPaint(GlyphId(1))).paint
+        val path = assertIs<GlyphPaintNode.Path>(paint.nodes.single())
+        assertEquals(GlyphColor(17, 34, 51), path.color)
+    }
+
+    @Test
+    fun styleOverridesPresentationAttribute() {
+        val result = SvgOpenTypeReader.read(
+            svgTable("<svg xmlns=\"http://www.w3.org/2000/svg\" id=\"glyph1\"><path fill=\"#000000\" style=\"fill:#112233\" d=\"M0 0L1 0Z\"/></svg>"),
+            glyphCount = 2,
+            profile = profile(),
+            unitsPerEm = 1000,
+        )
+
+        val data = assertIs<FontOperationResult.Success<SvgOpenTypeData>>(result).value
+        val paint = assertIs<SvgGlyphPaint.Paint>(data.glyphPaint(GlyphId(1))).paint
+        val path = assertIs<GlyphPaintNode.Path>(paint.nodes.single())
+        assertEquals(GlyphColor(17, 34, 51), path.color)
+    }
+
+    @Test
+    fun acceptsStrokeOnlyShapeWithStyleAttribute() {
+        val result = SvgOpenTypeReader.read(
+            svgTable("<svg xmlns=\"http://www.w3.org/2000/svg\" id=\"glyph1\"><path style=\"fill:none;stroke:#2b0000;stroke-width:6.5\" d=\"M0 0L1 0Z\"/></svg>"),
+            glyphCount = 2,
+            profile = strokeProfile(),
+            unitsPerEm = 1000,
+        )
+
+        val data = assertIs<FontOperationResult.Success<SvgOpenTypeData>>(result).value
+        val paint = assertIs<SvgGlyphPaint.Paint>(data.glyphPaint(GlyphId(1))).paint
+        val stroke = assertIs<GlyphPaintNode.StrokePath>(paint.nodes.single())
+        assertEquals(GlyphColor(43, 0, 0), stroke.color)
+        assertEquals(6.5, stroke.width)
+        assertEquals(GlyphPaintStrokeLineCap.BUTT, stroke.lineCap)
+        assertEquals(GlyphPaintStrokeLineJoin.MITER, stroke.lineJoin)
+    }
+
+    @Test
+    fun acceptsFillAndStrokeOnTheSameShape() {
+        val result = SvgOpenTypeReader.read(
+            svgTable("<svg xmlns=\"http://www.w3.org/2000/svg\" id=\"glyph1\"><path fill=\"#112233\" stroke=\"#445566\" stroke-width=\"2\" d=\"M0 0L1 0Z\"/></svg>"),
+            glyphCount = 2,
+            profile = strokeProfile(),
+            unitsPerEm = 1000,
+        )
+
+        val data = assertIs<FontOperationResult.Success<SvgOpenTypeData>>(result).value
+        val paint = assertIs<SvgGlyphPaint.Paint>(data.glyphPaint(GlyphId(1))).paint
+        // Fill and stroke are separate roots, wrapped in a Group.
+        val group = assertIs<GlyphPaintNode.Group>(paint.nodes[paint.rootNode])
+        assertEquals(2, group.children.size)
+        val fill = assertIs<GlyphPaintNode.Path>(paint.nodes[group.children[0]])
+        assertEquals(GlyphColor(17, 34, 51), fill.color)
+        val stroke = assertIs<GlyphPaintNode.StrokePath>(paint.nodes[group.children[1]])
+        assertEquals(GlyphColor(68, 85, 102), stroke.color)
+        assertEquals(2.0, stroke.width)
+    }
+
+    @Test
+    fun strokeNonePaintsNoStroke() {
+        val result = SvgOpenTypeReader.read(
+            svgTable("<svg xmlns=\"http://www.w3.org/2000/svg\" id=\"glyph1\"><path style=\"fill:#ff2a2a;stroke:none;stroke-width:0\" d=\"M0 0L1 0Z\"/></svg>"),
+            glyphCount = 2,
+            profile = strokeProfile(),
+            unitsPerEm = 1000,
+        )
+
+        val data = assertIs<FontOperationResult.Success<SvgOpenTypeData>>(result).value
+        val paint = assertIs<SvgGlyphPaint.Paint>(data.glyphPaint(GlyphId(1))).paint
+        assertEquals(1, paint.nodes.size)
+        assertIs<GlyphPaintNode.Path>(paint.nodes.single())
+    }
+
+    @Test
+    fun acceptsStrokeLineCapAndLineJoin() {
+        val result = SvgOpenTypeReader.read(
+            svgTable("<svg xmlns=\"http://www.w3.org/2000/svg\" id=\"glyph1\"><path fill=\"none\" stroke=\"#000000\" stroke-width=\"3\" stroke-linecap=\"round\" stroke-linejoin=\"bevel\" stroke-miterlimit=\"2.5\" d=\"M0 0L1 0Z\"/></svg>"),
+            glyphCount = 2,
+            profile = strokeProfile(),
+            unitsPerEm = 1000,
+        )
+
+        val data = assertIs<FontOperationResult.Success<SvgOpenTypeData>>(result).value
+        val paint = assertIs<SvgGlyphPaint.Paint>(data.glyphPaint(GlyphId(1))).paint
+        val stroke = assertIs<GlyphPaintNode.StrokePath>(paint.nodes.single())
+        assertEquals(GlyphPaintStrokeLineCap.ROUND, stroke.lineCap)
+        assertEquals(GlyphPaintStrokeLineJoin.BEVEL, stroke.lineJoin)
+        assertEquals(2.5, stroke.miterLimit)
+    }
+
+    @Test
+    fun acceptsStrokeOpacity() {
+        val result = SvgOpenTypeReader.read(
+            svgTable("<svg xmlns=\"http://www.w3.org/2000/svg\" id=\"glyph1\"><path fill=\"none\" stroke=\"#000000\" stroke-width=\"3\" stroke-opacity=\"0.5\" d=\"M0 0L1 0Z\"/></svg>"),
+            glyphCount = 2,
+            profile = strokeProfile(),
+            unitsPerEm = 1000,
+        )
+
+        val data = assertIs<FontOperationResult.Success<SvgOpenTypeData>>(result).value
+        val paint = assertIs<SvgGlyphPaint.Paint>(data.glyphPaint(GlyphId(1))).paint
+        val stroke = assertIs<GlyphPaintNode.StrokePath>(paint.nodes.single())
+        assertEquals(0.5, stroke.opacity)
+    }
+
+    @Test
+    fun rejectsStrokeDasharrayOtherThanNone() {
+        val result = SvgOpenTypeReader.read(
+            svgTable("<svg xmlns=\"http://www.w3.org/2000/svg\" id=\"glyph1\"><path fill=\"none\" stroke=\"#000000\" stroke-width=\"3\" stroke-dasharray=\"5,3\" d=\"M0 0L1 0Z\"/></svg>"),
+            glyphCount = 2,
+            profile = strokeProfile(),
+            unitsPerEm = 1000,
+        )
+
+        val failure = assertIs<FontOperationResult.Failure>(result)
+        assertIs<FontError.UnsupportedRepresentationProfile>(failure.error)
+    }
+
+    @Test
+    fun rejectsStrokeWhenProfileDoesNotAcceptStrokePath() {
+        val result = SvgOpenTypeReader.read(
+            svgTable("<svg xmlns=\"http://www.w3.org/2000/svg\" id=\"glyph1\"><path fill=\"none\" stroke=\"#000000\" stroke-width=\"3\" d=\"M0 0L1 0Z\"/></svg>"),
+            glyphCount = 2,
+            profile = profile(),
+            unitsPerEm = 1000,
+        )
+
+        val failure = assertIs<FontOperationResult.Failure>(result)
+        assertIs<FontError.UnsupportedRepresentationProfile>(failure.error)
+    }
+
+    @Test
+    fun rejectsMalformedStyleAttribute() {
+        val result = SvgOpenTypeReader.read(
+            svgTable("<svg xmlns=\"http://www.w3.org/2000/svg\" id=\"glyph1\"><path style=\"fill\" d=\"M0 0L1 0Z\"/></svg>"),
+            glyphCount = 2,
+            profile = profile(),
+            unitsPerEm = 1000,
+        )
+
+        val failure = assertIs<FontOperationResult.Failure>(result)
+        assertIs<FontError.FontDataFailure>(failure.error)
+    }
+
     private fun profile(
         maxDepth: Int = 4,
         maxSourceBytes: Int = 4_096,
@@ -381,6 +538,38 @@ class SvgOpenTypeReaderTest {
             maxCompositeDepth = 1,
             maxCompositeComponents = 1,
         ),
+    )
+
+    private fun strokeProfile(
+        maxDepth: Int = 4,
+        maxNodes: Int = 8,
+        maxPaths: Int = 4,
+    ): PaintGraphProfile = PaintGraphProfile(
+        acceptedNodeKinds = listOf(
+            GlyphPaintNodeKind.PATH,
+            GlyphPaintNodeKind.STROKE_PATH,
+            GlyphPaintNodeKind.GROUP,
+            GlyphPaintNodeKind.PATH_CLIP,
+        ),
+        acceptedCompositionModes = listOf(GlyphPaintCompositionMode.SOURCE_OVER),
+        limits = PaintGraphLimits(
+            maxNodes = maxNodes,
+            maxReferences = 8,
+            maxDepth = maxDepth,
+            maxSourceBytes = 4_096,
+            maxPaths = maxPaths,
+            maxSvgDocuments = 1,
+            maxSvgTransformOperations = 4,
+            maxClips = 4,
+        ),
+        outlineProfile = OutlineProfile(
+            maxBytes = 4_096,
+            maxContours = 2,
+            maxPoints = 8,
+            maxCompositeDepth = 1,
+            maxCompositeComponents = 1,
+        ),
+        schemaVersion = 4,
     )
 
     private fun svgTable(

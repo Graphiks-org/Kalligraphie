@@ -99,7 +99,7 @@ class PaintGraphFactsTest {
 
     /** A profile that accepts every node a version 1 table can paint. */
     private fun version1Profile(): PaintGraphProfile = PaintGraphProfile(
-        acceptedNodeKinds = GlyphPaintNodeKind.entries,
+        acceptedNodeKinds = GlyphPaintNodeKind.entries.filterNot { kind -> kind == GlyphPaintNodeKind.STROKE_PATH },
         acceptedCompositionModes = GlyphPaintCompositionMode.entries,
         acceptedGradientExtendModes = GlyphPaintExtendMode.entries,
         limits = PaintGraphLimits(

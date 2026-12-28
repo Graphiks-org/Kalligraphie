@@ -994,6 +994,7 @@ private fun GlyphPaintIR.estimatedRetainedBytes(): Long {
             when (node) {
                 is GlyphPaintNode.SolidOutline -> node.outline.estimatedRetainedBytes().saturatingAdd(16L)
                 is GlyphPaintNode.Path -> node.path.estimatedByteSize.toLong().saturatingAdd(16L)
+                is GlyphPaintNode.StrokePath -> node.path.estimatedByteSize.toLong().saturatingAdd(64L)
                 is GlyphPaintNode.Group -> node.children.size.toLong().saturatingMultiply(4L).saturatingAdd(16L)
                 is GlyphPaintNode.Solid -> 40L
                 is GlyphPaintNode.LinearGradient -> 128L.saturatingAdd(node.colorLine.colorStops.size.toLong().saturatingMultiply(64L))

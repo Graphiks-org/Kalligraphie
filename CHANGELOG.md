@@ -131,6 +131,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The documentation site now embeds the API reference for the Kalligraphie modules.
 
 ### Added
+- `:kalligraphie:api` publishes paint schema 4, which adds `GlyphPaintNode.StrokePath`: a solid-color stroke
+  of a portable path, carrying `width`, `opacity`, `lineCap` (`butt`, `round`, `square`), `lineJoin`
+  (`miter`, `round`, `bevel`) and `miterLimit`. `GlyphPaintNodeKind.STROKE_PATH` is accepted by profiles of
+  schema 4 or later; the design-bounds envelope expands a stroked path by half its width.
+- `:kalligraphie:font:sfnt` accepts the `style` attribute on SVG-in-OpenType shapes: CSS inline declarations
+  (`name:value;…`) override presentation attributes of the same name. It also accepts solid-color strokes
+  through `stroke`, `stroke-width`, `stroke-opacity`, `stroke-linecap`, `stroke-linejoin`,
+  `stroke-miterlimit` and `stroke-dasharray="none"`, on every shape including `path`. A shape with
+  `fill="none"` and a visible stroke now paints its stroke; gradient stroke references and dash arrays
+  other than `none` remain unsupported.
 - `:kalligraphie:font:sfnt` tolerates XML declarations (`<?xml…?>`), processing instructions (`<?…?>`) and
   comments (`<!--…-->`) in SVG-in-OpenType documents: they are stripped before parsing. Foreign-namespace
   elements (`dc:`, `cc:`, `rdf:`, `sodipodi:`, `inkscape:`, …) are skipped, unknown attributes on `svg`, `g`
