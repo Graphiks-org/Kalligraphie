@@ -57,12 +57,16 @@ private val SVG_ALIGNMENTS: Map<String, Pair<Double, Double>> = mapOf(
 
 /**
  * Reads the four numbers of a `viewBox` with the path-data grammar, separated by whitespace and/or commas. The
- * sides must be finite and positive: anything else is invalid data.
+ * sides must be finite and positive: anything else is invalid data. When [allowZero] is true (standalone
+ * documents), zero width or height is accepted: it means a document that paints no ink.
  */
-internal fun parseSvgViewBox(value: String): FontOperationResult<SvgViewBox> {
+internal fun parseSvgViewBox(value: String, allowZero: Boolean = false): FontOperationResult<SvgViewBox> {
     val coordinates = readSvgNumberList(value, 4) ?: return invalidSvg("font.svg.invalid-view-box", INVALID_VIEW_BOX)
     val viewBox = SvgViewBox(coordinates[0], coordinates[1], coordinates[2], coordinates[3])
-    if (viewBox.width <= 0.0 || viewBox.height <= 0.0) return invalidSvg("font.svg.invalid-view-box", INVALID_VIEW_BOX)
+    if (viewBox.width < 0.0 || viewBox.height < 0.0) return invalidSvg("font.svg.invalid-view-box", INVALID_VIEW_BOX)
+    if (!allowZero && (viewBox.width <= 0.0 || viewBox.height <= 0.0)) {
+        return invalidSvg("font.svg.invalid-view-box", INVALID_VIEW_BOX)
+    }
     return FontOperationResult.Success(viewBox)
 }
 
@@ -99,12 +103,15 @@ private val UNREAD_LENGTH_UNITS: List<String> = listOf("em", "ex", "in", "cm", "
 /**
  * Reads a length of the root `svg`: a number in user units, or in `px`; finite and positive. A number in
  * another unit of SVG 1.1 is valid data this subset does not read; anything else is malformed.
+ *
+ * When [allowZero] is true (standalone documents), a zero length is accepted: a zero-sized viewport or
+ * viewBox means a document that paints no ink, which the standalone reader reports as `null`.
  */
-internal fun parseSvgRootLength(value: String, name: String): FontOperationResult<Double> {
+internal fun parseSvgRootLength(value: String, name: String, allowZero: Boolean = false): FontOperationResult<Double> {
     val text = value.trim(' ', '\t', '\r', '\n')
     val numberText = if (text.endsWith("px")) text.dropLast(2) else text
     val length = readSvgNumberList(numberText, 1)?.get(0)
-    if (length != null && length > 0.0) return FontOperationResult.Success(length)
+    if (length != null && (length > 0.0 || (allowZero && length == 0.0))) return FontOperationResult.Success(length)
     val unit = UNREAD_LENGTH_UNITS.firstOrNull { text.endsWith(it) }
     if (unit != null && readSvgNumberList(text.dropLast(unit.length), 1) != null) {
         return svgUnsupported("SVG root $name in $unit is not supported: user units or px only.")

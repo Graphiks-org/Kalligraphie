@@ -475,6 +475,12 @@ private class SvgDocumentParser(
     /** How the root `viewBox` places the document in the em square; `null` when it changes nothing. */
     private var placement: AffineTransform? = null
     /**
+     * Set when a standalone document declares a zero-sized viewport or `viewBox`: the document paints no
+     * ink, and [finish] reports `null` without building a graph. Never set in the OpenType route, where
+     * zero lengths are invalid data.
+     */
+    private var emptyViewport: Boolean = false
+    /**
      * Where an element that no glyph target encloses writes. In the OpenType route, a builder thrown away
      * with the element: a definition is validated like a painted shape, and nothing of it accumulates or
      * counts in a paint graph. In the standalone route, one persistent builder that collects the whole
@@ -685,8 +691,15 @@ private class SvgDocumentParser(
                         return unsupported("Only one non-empty root svg element with declared attributes is supported.")
                     }
                     // Unknown root attributes (including further xmlns:prefix declarations) are tolerated
-                    // and ignored: only the known ones are read.
-                    if (attributes["xmlns"] != SVG_NAMESPACE) return unsupported("SVG root must declare the SVG namespace.")
+                    // and ignored: only the known ones are read. In the standalone route the SVG namespace
+                    // is implied by the document context: it is optional, but a declared one must be correct.
+                    val xmlns = attributes["xmlns"]
+                    if (xmlns != null && xmlns != SVG_NAMESPACE) {
+                        return unsupported("SVG root must declare the SVG namespace.")
+                    }
+                    if (!standalone && xmlns == null) {
+                        return unsupported("SVG root must declare the SVG namespace.")
+                    }
                     attributes["xmlns:xlink"]?.let { declared ->
                         if (declared != XLINK_NAMESPACE) {
                             return unsupported("SVG root must declare the XLink namespace, http://www.w3.org/1999/xlink.")
@@ -694,8 +707,10 @@ private class SvgDocumentParser(
                     }
                     place(attributes)?.let { failure -> return failure }
                     val id = attributes["id"]
-                    val targetGlyphId = id?.let(::parseGlyphTargetId)
-                    if (id != null && targetGlyphId == null) {
+                    // In the standalone route the root `id` is an ordinary element identifier, not a glyph
+                    // target: a standalone document has no `glyph<N>` targeting at all.
+                    val targetGlyphId = if (standalone) null else id?.let(::parseGlyphTargetId)
+                    if (!standalone && id != null && targetGlyphId == null) {
                         return invalid("font.svg.invalid-glyph-target", "SVG root id must have the form glyph<N>.")
                     }
                     if (id != null && !elementIds.add(id)) {
@@ -717,7 +732,8 @@ private class SvgDocumentParser(
                     }
                     if (stack.size + 1 > profile.limits.maxDepth) return limit("SVG nesting-depth limit exceeded.")
                     val id = attributes["id"].takeIf { expansionDepth == 0 }
-                    val targetGlyphId = id?.let(::parseGlyphTargetId)
+                    // In the standalone route no element is a glyph target: every `id` is an ordinary name.
+                    val targetGlyphId = if (standalone) null else id?.let(::parseGlyphTargetId)
                     if (id != null && targetGlyphId == null) {
                         // An ordinary group: its identifier only names it, for a `use` to reference it.
                         if (!id.isSvgDefinitionId()) return invalid("font.svg.invalid-id", "SVG element id is invalid.")
@@ -1493,6 +1509,10 @@ private class SvgDocumentParser(
     /** Builds the paint of every glyph target once the whole document was read. */
     private fun finish(stack: ArrayDeque<SvgElement>): FontOperationResult<ParsedSvgDocument> {
         if (!rootSeen || stack.isNotEmpty()) return invalid("font.svg.unclosed-element", "SVG root or group element is not closed.")
+        // A standalone document with a zero-sized viewport or viewBox paints no ink.
+        if (standalone && emptyViewport) {
+            return FontOperationResult.Success(ParsedSvgDocument(emptyMap(), null))
+        }
         val glyphPaints = linkedMapOf<Int, SvgGlyphPaint>()
         glyphs.forEach { (glyphId, target) ->
             when (val result = target.paint(profile, placement)) {
@@ -1527,12 +1547,24 @@ private class SvgDocumentParser(
             }
             var width = viewport.width
             var height = viewport.height
-            parseSvgRootLength(attributes.getValue("width"), "width").get { width = it }?.let { failure -> return failure }
-            parseSvgRootLength(attributes.getValue("height"), "height").get { height = it }?.let { failure -> return failure }
+            parseSvgRootLength(attributes.getValue("width"), "width", allowZero = standalone).get { width = it }?.let { failure -> return failure }
+            parseSvgRootLength(attributes.getValue("height"), "height", allowZero = standalone).get { height = it }?.let { failure -> return failure }
             viewport = SvgViewport(width, height)
         }
+        // A zero-sized viewport in a standalone document means no ink: skip placement and viewBox entirely.
+        if (standalone && (viewport.width == 0.0 || viewport.height == 0.0)) {
+            emptyViewport = true
+            return null
+        }
         var viewBox: SvgViewBox? = null
-        if ("viewBox" in attributes) parseSvgViewBox(attributes.getValue("viewBox")).get { viewBox = it }?.let { failure -> return failure }
+        if ("viewBox" in attributes) {
+            parseSvgViewBox(attributes.getValue("viewBox"), allowZero = standalone).get { viewBox = it }?.let { failure -> return failure }
+        }
+        // A zero-sized viewBox in a standalone document also means no ink.
+        if (standalone && viewBox != null && (viewBox.width == 0.0 || viewBox.height == 0.0)) {
+            emptyViewport = true
+            return null
+        }
         val placementResult = if (viewBox == null) svgRootScale(viewport, unitsPerEm) else svgRootPlacement(viewBox, unitsPerEm, aspect, viewport)
         return placementResult.get { placed ->
             placement = AffineTransform.matrix(placed.scaleX, 0.0, 0.0, placed.scaleY, placed.dx, placed.dy)
@@ -1909,8 +1941,11 @@ private class SvgDocumentParser(
                     var count = 0
                     while (cursor.hasNumber()) {
                         val point = cursor.point(relative, current) ?: return invalid("font.svg.path-number", "SVG move command is invalid.")
-                        if (contourOpen) commands += RawPathCommand.Close
                         if (count == 0) {
+                            // A new contour starts here: close the previous one if it is still open.
+                            // Subsequent coordinate pairs are implicit lineto commands within THIS contour:
+                            // they must not close it.
+                            if (contourOpen) commands += RawPathCommand.Close
                             commands += RawPathCommand.MoveTo(point)
                             contourStart = point
                             contourOpen = true
