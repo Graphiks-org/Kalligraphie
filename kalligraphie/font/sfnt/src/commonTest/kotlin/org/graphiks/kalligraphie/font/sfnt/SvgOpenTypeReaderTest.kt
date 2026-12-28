@@ -218,6 +218,143 @@ class SvgOpenTypeReaderTest {
         assertIs<FontOperationResult.Success<SvgOpenTypeData>>(result)
     }
 
+    @Test
+    fun acceptsAnXmlDeclarationBeforeTheRootElement() {
+        val result = SvgOpenTypeReader.read(
+            svgTable("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" id=\"glyph1\"><path fill=\"#000000\" d=\"M0 0L1 0Z\"/></svg>"),
+            glyphCount = 2,
+            profile = profile(),
+            unitsPerEm = 1000,
+        )
+
+        assertIs<FontOperationResult.Success<SvgOpenTypeData>>(result)
+    }
+
+    @Test
+    fun acceptsACommentBeforeTheRootElement() {
+        val result = SvgOpenTypeReader.read(
+            svgTable("<!-- In the colr format the eyes and mouth should be filled with the current paint. -->\n<svg xmlns=\"http://www.w3.org/2000/svg\" id=\"glyph1\"><path fill=\"#000000\" d=\"M0 0L1 0Z\"/></svg>"),
+            glyphCount = 2,
+            profile = profile(),
+            unitsPerEm = 1000,
+        )
+
+        assertIs<FontOperationResult.Success<SvgOpenTypeData>>(result)
+    }
+
+    @Test
+    fun acceptsACommentInsideTheDocument() {
+        val result = SvgOpenTypeReader.read(
+            svgTable("<svg xmlns=\"http://www.w3.org/2000/svg\" id=\"glyph1\"><!-- a comment --><path fill=\"#000000\" d=\"M0 0L1 0Z\"/></svg>"),
+            glyphCount = 2,
+            profile = profile(),
+            unitsPerEm = 1000,
+        )
+
+        assertIs<FontOperationResult.Success<SvgOpenTypeData>>(result)
+    }
+
+    @Test
+    fun acceptsUnknownNamespaceDeclarationsOnTheRootElement() {
+        val result = SvgOpenTypeReader.read(
+            svgTable(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:cc=\"http://creativecommons.org/ns#\" xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" xmlns:sodipodi=\"http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" id=\"glyph1\"><path fill=\"#000000\" d=\"M0 0L1 0Z\"/></svg>",
+            ),
+            glyphCount = 2,
+            profile = profile(),
+            unitsPerEm = 1000,
+        )
+
+        assertIs<FontOperationResult.Success<SvgOpenTypeData>>(result)
+    }
+
+    @Test
+    fun acceptsUnknownAttributesOnTheRootElement() {
+        val result = SvgOpenTypeReader.read(
+            svgTable(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" sodipodi:docname=\"earth.svg\" inkscape:version=\"0.92.3\" id=\"glyph1\"><path fill=\"#000000\" d=\"M0 0L1 0Z\"/></svg>",
+            ),
+            glyphCount = 2,
+            profile = profile(),
+            unitsPerEm = 1000,
+        )
+
+        assertIs<FontOperationResult.Success<SvgOpenTypeData>>(result)
+    }
+
+    @Test
+    fun skipsForeignNamespaceElements() {
+        val result = SvgOpenTypeReader.read(
+            svgTable(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" xmlns:cc=\"http://creativecommons.org/ns#\" id=\"glyph1\">" +
+                    "<metadata><rdf:RDF><cc:Work><dc:title>earth</dc:title></cc:Work></rdf:RDF></metadata>" +
+                    "<sodipodi:namedview id=\"namedview1\"/>" +
+                    "<path fill=\"#000000\" d=\"M0 0L1 0Z\"/></svg>",
+            ),
+            glyphCount = 2,
+            profile = profile(),
+            unitsPerEm = 1000,
+        )
+
+        assertIs<FontOperationResult.Success<SvgOpenTypeData>>(result)
+    }
+
+    @Test
+    fun acceptsUnknownAttributesOnAGroup() {
+        val result = SvgOpenTypeReader.read(
+            svgTable(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" id=\"glyph1\">" +
+                    "<g inkscape:label=\"Layer 1\" inkscape:groupmode=\"layer\" id=\"layer1\">" +
+                    "<path fill=\"#000000\" d=\"M0 0L1 0Z\"/></g></svg>",
+            ),
+            glyphCount = 2,
+            profile = profile(),
+            unitsPerEm = 1000,
+        )
+
+        assertIs<FontOperationResult.Success<SvgOpenTypeData>>(result)
+    }
+
+    @Test
+    fun acceptsAnIdOnADefsElement() {
+        val result = SvgOpenTypeReader.read(
+            svgTable(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" id=\"glyph1\"><defs id=\"defs6107\"/><path fill=\"#000000\" d=\"M0 0L1 0Z\"/></svg>",
+            ),
+            glyphCount = 2,
+            profile = profile(),
+            unitsPerEm = 1000,
+        )
+
+        assertIs<FontOperationResult.Success<SvgOpenTypeData>>(result)
+    }
+
+    @Test
+    fun stillRejectsADoctypeDeclaration() {
+        val result = SvgOpenTypeReader.read(
+            svgTable("<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd\">\n<svg xmlns=\"http://www.w3.org/2000/svg\" id=\"glyph1\"><path fill=\"#000000\" d=\"M0 0L1 0Z\"/></svg>"),
+            glyphCount = 2,
+            profile = profile(),
+            unitsPerEm = 1000,
+        )
+
+        val failure = assertIs<FontOperationResult.Failure>(result)
+        assertIs<FontError.UnsupportedRepresentationProfile>(failure.error)
+    }
+
+    @Test
+    fun stillRejectsEntities() {
+        val result = SvgOpenTypeReader.read(
+            svgTable("<svg xmlns=\"http://www.w3.org/2000/svg\" id=\"glyph1\"><path fill=\"#000000\" d=\"M0 0L1 0Z\" data-foo=\"&amp;\"/></svg>"),
+            glyphCount = 2,
+            profile = profile(),
+            unitsPerEm = 1000,
+        )
+
+        val failure = assertIs<FontOperationResult.Failure>(result)
+        assertIs<FontError.UnsupportedRepresentationProfile>(failure.error)
+    }
+
     private fun profile(
         maxDepth: Int = 4,
         maxSourceBytes: Int = 4_096,

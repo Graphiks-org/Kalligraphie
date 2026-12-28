@@ -663,13 +663,20 @@ references fail before an asset is published, even when the referencing shape
 would later contribute no ink. Malformed or unsupported input never publishes
 a partial graph.
 
+XML declarations (`<?xml…?>`), processing instructions (`<?…?>`) and comments
+(`<!--…-->`) are stripped before parsing. Elements in a foreign namespace
+(`dc:`, `cc:`, `rdf:`, `sodipodi:`, `inkscape:`, …) are skipped with their
+content, and unknown attributes on `svg`, `g` and `defs` are ignored, so
+documents produced by Inkscape and other editors are readable. DOCTYPE
+declarations and `&` entities remain rejected.
+
 The subset does not support viewport-dependent user-space percentage
 coordinates or defaults, `rgba()` and eight-digit hex colors, `href` and `xlink:href` outside
 `use` and `image`, radial `fr`, non-concentric radial focus,
 `objectBoundingBox` gradient fills on `path`, CSS or `style` attributes, SVG
 clipping beyond the exact single-child `userSpaceOnUse` subset above, masks,
 strokes, scripts, entities, animation, external resources, or unlisted
-elements and attributes. Compression formats other than the permitted
+elements and attributes on shapes and paint servers. Compression formats other than the permitted
 single-member gzip transport remain rejected.
 
 ### Paint-graph schemas and static COLR version 1
