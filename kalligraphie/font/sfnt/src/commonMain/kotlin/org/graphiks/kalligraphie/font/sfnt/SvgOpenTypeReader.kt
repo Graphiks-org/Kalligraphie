@@ -807,8 +807,8 @@ private class SvgDocumentParser(
                     ) {
                         return unsupported("Only non-empty user-space clipPath definitions directly inside defs are supported.")
                     }
-                    if (profile.schemaVersion != 3) {
-                        return unsupported("SVG clip paths require paint schema 3.")
+                    if (profile.schemaVersion < 3) {
+                        return unsupported("SVG clip paths require paint schema 3 or later.")
                     }
                     val id = attributes["id"]?.takeIf(String::isSvgDefinitionId)
                         ?: return invalid("font.svg.invalid-clip-id", "SVG clipPath requires a valid local id.")
@@ -835,8 +835,8 @@ private class SvgDocumentParser(
                     if (stack.lastOrNull()?.name != "defs") {
                         return unsupported("SVG linearGradient must be a child of defs.")
                     }
-                    if (profile.schemaVersion != 3) {
-                        return unsupported("SVG linear gradients require paint schema 3.")
+                    if (profile.schemaVersion < 3) {
+                        return unsupported("SVG linear gradients require paint schema 3 or later.")
                     }
                     if (attributes.keys.any { key -> key !in LINEAR_GRADIENT_ATTRIBUTES }) {
                         return unsupported("SVG linear-gradient attributes outside the static bounded subset are not supported.")
@@ -943,8 +943,8 @@ private class SvgDocumentParser(
                     if (stack.lastOrNull()?.name != "defs") {
                         return unsupported("SVG radialGradient must be a child of defs.")
                     }
-                    if (profile.schemaVersion != 3) {
-                        return unsupported("SVG radial gradients require paint schema 3.")
+                    if (profile.schemaVersion < 3) {
+                        return unsupported("SVG radial gradients require paint schema 3 or later.")
                     }
                     if (attributes.keys.any { key -> key !in RADIAL_GRADIENT_ATTRIBUTES }) {
                         return unsupported("SVG radial-gradient attributes outside the static bounded subset are not supported.")
