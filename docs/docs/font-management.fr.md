@@ -782,8 +782,10 @@ viewport, `rgba()` et l’hexadécimal à huit chiffres, `href` et `xlink:href` 
 radiaux non concentriques, les gradients `objectBoundingBox` sur `path`, les feuilles
 de style CSS ou les attributs `style` au-delà des déclarations en ligne, les découpes SVG hors du sous-ensemble exact
 `userSpaceOnUse` à enfant unique décrit ci-dessus, les masques, contours à dégradé,
-tableaux de tirets, scripts, entités, animations, ressources externes, ni les éléments et attributs
-non déclarés sur les formes et les serveurs de peinture. Les formats de compression autres que le transport gzip
+tableaux de tirets, scripts, entités, animations, ressources externes, ni les éléments
+non déclarés. Les attributs inconnus sur les formes sont ignorés ; les éléments de
+définition (`linearGradient`, `radialGradient`, `stop`, `clipPath` et leurs enfants)
+conservent des listes d'attributs strictes. Les formats de compression autres que le transport gzip
 mono-membre autorisé restent refusés.
 
 ### Schémas de graphe de peinture et COLR version 1 statique

@@ -131,6 +131,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The documentation site now embeds the API reference for the Kalligraphie modules.
 
 ### Added
+- `:kalligraphie:font:sfnt` tolerates unknown attributes on every SVG shape (`path`, `rect`, `circle`,
+  `ellipse`, `polygon`, `polyline`, `line`, `image`, `use`): they are ignored instead of rejected, so
+  documents carrying editor metadata (`sodipodi:nodetypes`, `inkscape:connector-curvature`, …) parse.
+  Definition elements (`linearGradient`, `radialGradient`, `stop`, `clipPath` and their children) keep
+  their strict attribute whitelists.
 - `:kalligraphie:font:sfnt` publishes `SvgDocumentReader`, which reads a standalone SVG document from a
   `String` or UTF-8 `ByteArray` into a `GlyphPaintIR`, without an OpenType `SVG ` table container. The
   document is parsed with the same subset as the SVG-in-OpenType route; paint outside any glyph target is

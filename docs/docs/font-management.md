@@ -686,7 +686,9 @@ coordinates or defaults, `rgba()` and eight-digit hex colors, `href` and `xlink:
 beyond inline declarations, SVG
 clipping beyond the exact single-child `userSpaceOnUse` subset above, masks,
 gradient strokes, dash arrays, scripts, entities, animation, external resources, or unlisted
-elements and attributes on shapes and paint servers. Compression formats other than the permitted
+elements. Unknown attributes on shapes are ignored; definition elements
+(`linearGradient`, `radialGradient`, `stop`, `clipPath` and their children) keep strict
+attribute whitelists. Compression formats other than the permitted
 single-member gzip transport remain rejected.
 
 ### Paint-graph schemas and static COLR version 1
