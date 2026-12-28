@@ -512,6 +512,62 @@ class SvgOpenTypeReaderTest {
         assertIs<FontError.FontDataFailure>(failure.error)
     }
 
+    @Test
+    fun toleratesEditorAttributesOnAPath() {
+        val result = SvgOpenTypeReader.read(
+            svgTable("<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:sodipodi=\"http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" id=\"glyph1\"><path sodipodi:nodetypes=\"cccc\" inkscape:connector-curvature=\"0\" d=\"M0 0L1 0Z\" fill=\"#112233\"/></svg>"),
+            glyphCount = 2,
+            profile = profile(),
+            unitsPerEm = 1000,
+        )
+
+        val data = assertIs<FontOperationResult.Success<SvgOpenTypeData>>(result).value
+        val paint = assertIs<SvgGlyphPaint.Paint>(data.glyphPaint(GlyphId(1))).paint
+        val path = assertIs<GlyphPaintNode.Path>(paint.nodes.single())
+        assertEquals(GlyphColor(17, 34, 51), path.color)
+    }
+
+    @Test
+    fun toleratesUnknownAttributesOnARect() {
+        val result = SvgOpenTypeReader.read(
+            svgTable("<svg xmlns=\"http://www.w3.org/2000/svg\" id=\"glyph1\"><rect x=\"0\" y=\"0\" width=\"10\" height=\"10\" fill=\"#112233\" data-editor=\"ink\" custom:attr=\"value\"/></svg>"),
+            glyphCount = 2,
+            profile = profile(),
+            unitsPerEm = 1000,
+        )
+
+        assertIs<FontOperationResult.Success<SvgOpenTypeData>>(result)
+    }
+
+    @Test
+    fun toleratesUnknownAttributesOnACircle() {
+        val result = SvgOpenTypeReader.read(
+            svgTable("<svg xmlns=\"http://www.w3.org/2000/svg\" id=\"glyph1\"><circle cx=\"5\" cy=\"5\" r=\"3\" fill=\"#112233\" data-editor=\"ink\"/></svg>"),
+            glyphCount = 2,
+            profile = svgTestProfile(
+                schemaVersion = 2,
+                nodeKinds = listOf(GlyphPaintNodeKind.PATH, GlyphPaintNodeKind.TRANSFORM),
+                maxTransforms = 1,
+            ),
+            unitsPerEm = 1000,
+        )
+
+        assertIs<FontOperationResult.Success<SvgOpenTypeData>>(result)
+    }
+
+    @Test
+    fun stillRejectsNonSelfClosingShapes() {
+        val result = SvgOpenTypeReader.read(
+            svgTable("<svg xmlns=\"http://www.w3.org/2000/svg\" id=\"glyph1\"><rect width=\"10\" height=\"10\" fill=\"#112233\"></rect></svg>"),
+            glyphCount = 2,
+            profile = profile(),
+            unitsPerEm = 1000,
+        )
+
+        val failure = assertIs<FontOperationResult.Failure>(result)
+        assertIs<FontError.UnsupportedRepresentationProfile>(failure.error)
+    }
+
     private fun profile(
         maxDepth: Int = 4,
         maxSourceBytes: Int = 4_096,

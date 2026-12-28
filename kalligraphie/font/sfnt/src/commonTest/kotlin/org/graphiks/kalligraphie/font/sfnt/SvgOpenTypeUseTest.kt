@@ -64,13 +64,20 @@ class SvgOpenTypeUseTest {
 
     @Test
     fun refusesAnImageTheSubsetDoesNotRead() {
+        // A non-self-closing image is refused; unknown attributes are tolerated and ignored.
         val cases = listOf(
             """<svg $xlink id="glyph1"><image width="1" height="1" xlink:href="x.png"></image></svg>""" to "not self-closing",
-            """<svg $xlink id="glyph1"><image style="opacity:0.5" width="1" height="1"/></svg>""" to "a foreign attribute",
-            """<svg $xlink id="glyph1"><image opacity="0.5" width="1" height="1"/></svg>""" to "a foreign attribute",
         )
         for ((document, reason) in cases) {
             assertIs<FontError.UnsupportedRepresentationProfile>(svgFailure(read(document)), reason)
+        }
+        // Unknown attributes on a self-closing image are tolerated: the image is read but paints no ink.
+        for (document in listOf(
+            """<svg $xlink id="glyph1"><image style="opacity:0.5" width="1" height="1"/></svg>""",
+            """<svg $xlink id="glyph1"><image opacity="0.5" width="1" height="1"/></svg>""",
+            """<svg $xlink id="glyph1"><image sodipodi:absref="x.png" width="1" height="1"/></svg>""",
+        )) {
+            assertIs<FontOperationResult.Success<*>>(read(document), document)
         }
     }
 
@@ -284,15 +291,18 @@ class SvgOpenTypeUseTest {
         )
 
         // What the subset does not read.
-        val usesMessage = "Only self-closing uses with href or xlink:href, x, y, transform and id are supported."
+        val usesMessage = "Only self-closing uses in a paint container are supported."
         for ((document, message) in listOf(
             """<svg $xlink id="glyph1"><defs><use href="#dot"/></defs></svg>""" to "SVG defs children must be identified reusable elements, clip paths or gradients.",
             """<svg $xlink id="glyph1"><use href="#later"></use></svg>""" to usesMessage,
-            """<svg $xlink id="glyph1"><use href="#later" opacity="0.5"/></svg>""" to usesMessage,
             """<svg $xlink id="glyph1"><rect id="dot" width="1" height="1" fill="#00008b"/><use href="#missing"/></svg>""" to "SVG use references must resolve to a preceding identified element.",
         )) {
             assertEquals(message, assertIs<FontError.UnsupportedRepresentationProfile>(svgFailure(read(document)), document).message, document)
         }
+        // Unknown attributes on a use are tolerated and ignored.
+        assertIs<FontOperationResult.Success<*>>(
+            read("""<svg $xlink id="glyph1"><defs><rect id="dot" width="1" height="1" fill="#00008b"/></defs><use href="#dot" opacity="0.5"/></svg>"""),
+        )
     }
     @Test
     fun anUnclosedDocumentLevelElementIsTruncatedMarkupNeverAHang() {

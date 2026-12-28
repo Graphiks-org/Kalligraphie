@@ -133,8 +133,9 @@ public class SvgOpenTypeData internal constructor(
  * report `font.svg.invalid-color` and `font.svg.unavailable-color`, identifiers `font.svg.invalid-id` and
  * `font.svg.duplicate-id`, references `font.svg.invalid-use` and `font.svg.circular-use`.
  * Scripts, network or external references, entities, animation, DOCTYPE declarations,
- * gradient strokes, dash arrays, masks, other SVG clipping forms, and every unlisted element or
- * attribute are rejected before any [SvgOpenTypeData] is returned. XML declarations, processing
+ * gradient strokes, dash arrays, masks, other SVG clipping forms, and every unlisted element are
+ * rejected before any [SvgOpenTypeData] is returned. Unknown attributes on shapes are ignored;
+ * definition elements keep strict attribute whitelists. XML declarations, processing
  * instructions and comments are stripped; foreign-namespace elements are skipped; the `style`
  * attribute is read as CSS inline declarations; solid-color strokes normalize to schema-4
  * `StrokePath` nodes.
@@ -1082,10 +1083,9 @@ private class SvgDocumentParser(
                     }
                     if (
                         !acceptsReusableChild(stack.lastOrNull()?.name, attributes) ||
-                        !selfClosing ||
-                        attributes.keys.any { key -> key !in PATH_ATTRIBUTES }
+                        !selfClosing
                     ) {
-                        return unsupported(misplacedElement(stack.lastOrNull()?.name, "Only self-closing paths with d and fill attributes are supported."))
+                        return unsupported(misplacedElement(stack.lastOrNull()?.name, "Only self-closing paths in a paint container are supported."))
                     }
                         registerElementId(attributes, nextTag, endTag + 1)?.let { failure -> return failure }
                     val pathData = attributes["d"] ?: return invalid("font.svg.missing-path-data", "SVG path is missing d data.")
@@ -1219,10 +1219,9 @@ private class SvgDocumentParser(
                 "circle", "ellipse" -> {
                     if (
                         !acceptsReusableChild(stack.lastOrNull()?.name, attributes) ||
-                        !selfClosing ||
-                        attributes.keys.any { key -> key !in (if (name == "circle") CIRCLE_ATTRIBUTES else ELLIPSE_ATTRIBUTES) }
+                        !selfClosing
                     ) {
-                        return unsupported(misplacedElement(stack.lastOrNull()?.name, "Only self-closing circles and ellipses in the static fill subset are supported."))
+                        return unsupported(misplacedElement(stack.lastOrNull()?.name, "Only self-closing circles and ellipses in a paint container are supported."))
                     }
                         registerElementId(attributes, nextTag, endTag + 1)?.let { failure -> return failure }
                     val cx = parseSvgNumber(attributes.getOrElse("cx") { "0" })
@@ -1256,10 +1255,9 @@ private class SvgDocumentParser(
                 "polygon", "polyline" -> {
                     if (
                         !acceptsReusableChild(stack.lastOrNull()?.name, attributes) ||
-                        !selfClosing ||
-                        attributes.keys.any { key -> key !in POLYGON_ATTRIBUTES }
+                        !selfClosing
                     ) {
-                        return unsupported(misplacedElement(stack.lastOrNull()?.name, "Only self-closing polygons and polylines in the static fill subset are supported."))
+                        return unsupported(misplacedElement(stack.lastOrNull()?.name, "Only self-closing polygons and polylines in a paint container are supported."))
                     }
                         registerElementId(attributes, nextTag, endTag + 1)?.let { failure -> return failure }
                     val points = attributes["points"]
@@ -1287,10 +1285,9 @@ private class SvgDocumentParser(
                 "line" -> {
                     if (
                         !acceptsReusableChild(stack.lastOrNull()?.name, attributes) ||
-                        !selfClosing ||
-                        attributes.keys.any { key -> key !in LINE_ATTRIBUTES }
+                        !selfClosing
                     ) {
-                        return unsupported(misplacedElement(stack.lastOrNull()?.name, "Only self-closing lines in the static fill subset are supported."))
+                        return unsupported(misplacedElement(stack.lastOrNull()?.name, "Only self-closing lines in a paint container are supported."))
                     }
                         registerElementId(attributes, nextTag, endTag + 1)?.let { failure -> return failure }
                     for (coordinate in listOf("x1", "y1", "x2", "y2")) {
@@ -1353,10 +1350,9 @@ private class SvgDocumentParser(
                     }
                     if (
                         !acceptsReusableChild(stack.lastOrNull()?.name, attributes) ||
-                        !selfClosing ||
-                        attributes.keys.any { key -> key !in RECT_ATTRIBUTES }
+                        !selfClosing
                     ) {
-                        return unsupported(misplacedElement(stack.lastOrNull()?.name, "Only self-closing rectangles in the static fill subset are supported."))
+                        return unsupported(misplacedElement(stack.lastOrNull()?.name, "Only self-closing rectangles in a paint container are supported."))
                     }
                         registerElementId(attributes, nextTag, endTag + 1)?.let { failure -> return failure }
                     val x = parseSvgNumber(attributes.getOrElse("x") { "0" })
@@ -1386,10 +1382,9 @@ private class SvgDocumentParser(
                 "image" -> {
                     if (
                         !acceptsReusableChild(stack.lastOrNull()?.name, attributes) ||
-                        !selfClosing ||
-                        attributes.keys.any { key -> key !in IMAGE_ATTRIBUTES }
+                        !selfClosing
                     ) {
-                        return unsupported(misplacedElement(stack.lastOrNull()?.name, "Only self-closing images with href, x, y, width, height, preserveAspectRatio, transform and id are supported."))
+                        return unsupported(misplacedElement(stack.lastOrNull()?.name, "Only self-closing images in a paint container are supported."))
                     }
                         registerElementId(attributes, nextTag, endTag + 1)?.let { failure -> return failure }
                 }
@@ -1398,10 +1393,9 @@ private class SvgDocumentParser(
                     val parent = stack.lastOrNull()
                     if (
                         !acceptsReusableChild(parent?.name, attributes) ||
-                        !selfClosing ||
-                        attributes.keys.any { key -> key !in USE_ATTRIBUTES }
+                        !selfClosing
                     ) {
-                        return unsupported(misplacedElement(parent?.name, "Only self-closing uses with href or xlink:href, x, y, transform and id are supported."))
+                        return unsupported(misplacedElement(parent?.name, "Only self-closing uses in a paint container are supported."))
                     }
                     registerElementId(attributes, nextTag, endTag + 1)?.let { failure -> return failure }
                     if (attributes.containsKey("href") == attributes.containsKey("xlink:href")) {
@@ -3611,16 +3605,6 @@ private const val DOCUMENT_LIST_HEADER_LENGTH: Int = 2
 private const val DOCUMENT_RECORD_LENGTH: Int = 12
 private const val SVG_NAMESPACE: String = "http://www.w3.org/2000/svg"
 private const val XLINK_NAMESPACE: String = "http://www.w3.org/1999/xlink"
-private val STROKE_ATTRIBUTES: Set<String> = setOf(
-    "stroke", "stroke-width", "stroke-opacity",
-    "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray",
-)
-private val PATH_ATTRIBUTES: Set<String> = setOf("d", "fill", "fill-opacity", "clip-path", "transform", "id", "opacity") + STROKE_ATTRIBUTES
-private val RECT_ATTRIBUTES: Set<String> = setOf("x", "y", "width", "height", "rx", "ry", "fill", "fill-opacity", "clip-path", "transform", "id", "opacity") + STROKE_ATTRIBUTES
-private val POLYGON_ATTRIBUTES: Set<String> = setOf("points", "fill", "fill-opacity", "clip-path", "transform", "id", "opacity") + STROKE_ATTRIBUTES
-private val LINE_ATTRIBUTES: Set<String> = setOf("x1", "y1", "x2", "y2", "fill", "fill-opacity", "clip-path", "transform", "id", "opacity") + STROKE_ATTRIBUTES
-private val CIRCLE_ATTRIBUTES: Set<String> = setOf("cx", "cy", "r", "fill", "fill-opacity", "clip-path", "transform", "id", "opacity") + STROKE_ATTRIBUTES
-private val ELLIPSE_ATTRIBUTES: Set<String> = setOf("cx", "cy", "rx", "ry", "fill", "fill-opacity", "clip-path", "transform", "id", "opacity") + STROKE_ATTRIBUTES
 private val CLIP_PATH_ATTRIBUTES: Set<String> = setOf("id", "clipPathUnits", "transform")
 private val CLIP_PATH_CHILD_PATH_ATTRIBUTES: Set<String> = setOf("d", "transform")
 private val CLIP_PATH_CHILD_RECT_ATTRIBUTES: Set<String> = setOf("x", "y", "width", "height", "transform")
@@ -3648,7 +3632,6 @@ private val RADIAL_GRADIENT_ATTRIBUTES: Set<String> = setOf(
     "gradientTransform",
 )
 private val STOP_ATTRIBUTES: Set<String> = setOf("offset", "stop-color", "stop-opacity")
-private val USE_ATTRIBUTES: Set<String> = setOf("href", "xlink:href", "x", "y", "transform", "id")
 /** Expansions nested one inside another at most this deep: the reader recurses once per expansion. */
 private const val MAX_USE_NESTING: Int = 64
 private val GRADIENT_ELEMENTS: Set<String> = setOf("linearGradient", "radialGradient")
@@ -3663,8 +3646,6 @@ private fun acceptsReusableChild(parent: String?, attributes: Map<String, String
 /** What a child of `defs` that is neither identified nor a definition is told; elsewhere, [elsewhere]. */
 private fun misplacedElement(parent: String?, elsewhere: String): String =
     if (parent == "defs") "SVG defs children must be identified reusable elements, clip paths or gradients." else elsewhere
-private val IMAGE_ATTRIBUTES: Set<String> =
-    setOf("href", "xlink:href", "x", "y", "width", "height", "preserveAspectRatio", "transform", "id")
 /** The elements of SVG that describe a document: their source is skipped, nothing of it is read. */
 private val SKIPPED_ELEMENTS: Set<String> = setOf("title", "desc", "metadata")
 private const val DOUBLE_SIGNIFICAND_BITS: Int = 52
