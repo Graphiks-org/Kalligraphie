@@ -131,6 +131,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The documentation site now embeds the API reference for the Kalligraphie modules.
 
 ### Added
+- `:kalligraphie:font:sfnt` publishes `SvgDocumentReader`, which reads a standalone SVG document from a
+  `String` or UTF-8 `ByteArray` into a `GlyphPaintIR`, without an OpenType `SVG ` table container. The
+  document is parsed with the same subset as the SVG-in-OpenType route; paint outside any glyph target is
+  collected into one graph, and a document that paints no ink returns `null`. The root `viewBox` places
+  the document in the em square of the given units per em.
 - `:kalligraphie:api` publishes paint schema 4, which adds `GlyphPaintNode.StrokePath`: a solid-color stroke
   of a portable path, carrying `width`, `opacity`, `lineCap` (`butt`, `round`, `square`), `lineJoin`
   (`miter`, `round`, `bevel`) and `miterLimit`. `GlyphPaintNodeKind.STROKE_PATH` is accepted by profiles of

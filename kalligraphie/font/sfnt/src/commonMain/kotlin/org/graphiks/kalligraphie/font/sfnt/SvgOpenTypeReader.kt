@@ -371,6 +371,86 @@ public object SvgOpenTypeReader {
     }
 }
 
+/**
+ * Reads a standalone SVG document into a portable paint graph, without an OpenType `SVG ` table
+ * container. The document is parsed with the same subset as the SVG-in-OpenType route: XML
+ * declarations, processing instructions and comments are stripped, foreign-namespace elements are
+ * skipped, the `style` attribute is read as CSS inline declarations, and solid-color strokes
+ * normalize to schema-4 `StrokePath` nodes.
+ *
+ * The root `viewBox` places the document in the em square of [unitsPerEm], as the OpenType
+ * specification defines it for SVG-in-OpenType documents. Paint outside any glyph target — the
+ * whole document, since a standalone document has no `glyph<N>` target — is collected into one
+ * graph. A document that paints no ink returns `null`.
+ *
+ * The result is a [GlyphPaintIR] certified against [profile]; a document outside the supported
+ * subset or exceeding the profile limits fails with a typed error, never a partial graph.
+ */
+public object SvgDocumentReader {
+    /**
+     * Reads [document] as a standalone SVG paint graph.
+     *
+     * @param document the SVG source, as a UTF-8 string.
+     * @param profile the consumer capabilities and resource bounds the graph must satisfy.
+     * @param unitsPerEm the units per em of the face the graph is read for; the root `viewBox`
+     *   places the document in the em square of this size.
+     * @param palette the CPAL palette entries available to `var(--colorN, fallback)` paint
+     *   literals; empty when the document has no palette.
+     * @param foreground the foreground color `currentColor` resolves to; black by default.
+     * @return the portable paint graph, or `null` when the document paints no ink.
+     */
+    public fun read(
+        document: String,
+        profile: PaintGraphProfile,
+        unitsPerEm: Int,
+        palette: List<GlyphColor> = emptyList(),
+        foreground: GlyphColor = GlyphColor(0, 0, 0),
+    ): FontOperationResult<GlyphPaintIR?> {
+        val transformBudget = SvgTransformBudget(profile.limits.maxSvgTransformOperations)
+        val parser = SvgDocumentParser(
+            profile = profile,
+            transformBudget = transformBudget,
+            unitsPerEm = unitsPerEm,
+            colors = SvgColorSource(palette, foreground),
+            standalone = true,
+        )
+        return when (val result = parser.parse(document)) {
+            is FontOperationResult.Success -> when (val paint = result.value.standalonePaint) {
+                null -> FontOperationResult.Success(null)
+                is SvgGlyphPaint.Empty -> FontOperationResult.Success(null)
+                is SvgGlyphPaint.Paint -> FontOperationResult.Success(paint.paint)
+            }
+            is FontOperationResult.Failure -> result
+            is FontOperationResult.Cancelled -> result
+        }
+    }
+
+    /**
+     * Reads [document] as a standalone SVG paint graph, decoding the bytes as UTF-8.
+     *
+     * @param document the SVG source, as UTF-8 bytes.
+     * @param profile the consumer capabilities and resource bounds the graph must satisfy.
+     * @param unitsPerEm the units per em of the face the graph is read for.
+     * @param palette the CPAL palette entries available to `var(--colorN, fallback)` paint literals.
+     * @param foreground the foreground color `currentColor` resolves to; black by default.
+     * @return the portable paint graph, or `null` when the document paints no ink.
+     */
+    public fun read(
+        document: ByteArray,
+        profile: PaintGraphProfile,
+        unitsPerEm: Int,
+        palette: List<GlyphColor> = emptyList(),
+        foreground: GlyphColor = GlyphColor(0, 0, 0),
+    ): FontOperationResult<GlyphPaintIR?> {
+        val text = try {
+            document.decodeToString(throwOnInvalidSequence = true)
+        } catch (_: CharacterCodingException) {
+            return invalid("font.svg.invalid-utf8", "SVG document is not valid UTF-8.")
+        }
+        return read(text, profile, unitsPerEm, palette, foreground)
+    }
+}
+
 internal data class SvgOpenTypeDocumentRecord(
     val firstGlyphId: Int,
     val lastGlyphId: Int,
@@ -379,6 +459,7 @@ internal data class SvgOpenTypeDocumentRecord(
 
 private data class ParsedSvgDocument(
     val glyphPaints: Map<Int, SvgGlyphPaint>,
+    val standalonePaint: SvgGlyphPaint? = null,
 )
 
 private class SvgDocumentParser(
@@ -386,15 +467,19 @@ private class SvgDocumentParser(
     private val transformBudget: SvgTransformBudget,
     private val unitsPerEm: Int,
     private val colors: SvgColorSource,
+    private val standalone: Boolean = false,
 ) {
     private val glyphs = linkedMapOf<Int, SvgGlyphPaintBuilder>()
     /** How the root `viewBox` places the document in the em square; `null` when it changes nothing. */
     private var placement: AffineTransform? = null
     /**
-     * Where an element that no glyph target encloses writes: a builder thrown away with the element. A definition
-     * is validated like a painted shape, and nothing of it accumulates or counts in a paint graph.
+     * Where an element that no glyph target encloses writes. In the OpenType route, a builder thrown away
+     * with the element: a definition is validated like a painted shape, and nothing of it accumulates or
+     * counts in a paint graph. In the standalone route, one persistent builder that collects the whole
+     * document into a single paint graph.
      */
-    private val unassignedPaint: SvgGlyphPaintBuilder get() = SvgGlyphPaintBuilder()
+    private val standaloneBuilder: SvgGlyphPaintBuilder? = if (standalone) SvgGlyphPaintBuilder() else null
+    private val unassignedPaint: SvgGlyphPaintBuilder get() = standaloneBuilder ?: SvgGlyphPaintBuilder()
     /** The root `svg` was met. */
     private var rootSeen = false
     /** The source of every identified element of the document, by identifier, in document order. */
@@ -1395,7 +1480,14 @@ private class SvgDocumentParser(
                 is FontOperationResult.Cancelled -> return result
             }
         }
-        return FontOperationResult.Success(ParsedSvgDocument(glyphPaints))
+        val standalonePaint = standaloneBuilder?.let { builder ->
+            when (val result = builder.paint(profile, placement)) {
+                is FontOperationResult.Success -> result.value
+                is FontOperationResult.Failure -> return result
+                is FontOperationResult.Cancelled -> return result
+            }
+        }
+        return FontOperationResult.Success(ParsedSvgDocument(glyphPaints, standalonePaint))
     }
 
     /**
