@@ -18,6 +18,7 @@ import org.graphiks.kalligraphie.api.PaintGraphProfile
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 class SvgOpenTypeReaderTest {
     @Test
@@ -568,6 +569,91 @@ class SvgOpenTypeReaderTest {
         assertIs<FontError.UnsupportedRepresentationProfile>(failure.error)
     }
 
+    @Test
+    fun wrapsAGroupWithOpacityInADestinationInComposite() {
+        val result = SvgOpenTypeReader.read(
+            svgTable("<svg xmlns=\"http://www.w3.org/2000/svg\" id=\"glyph1\"><g opacity=\"0.5\"><path fill=\"#112233\" d=\"M0 0L1 0Z\"/></g></svg>"),
+            glyphCount = 2,
+            profile = opacityProfile(),
+            unitsPerEm = 1000,
+        )
+
+        val data = assertIs<FontOperationResult.Success<SvgOpenTypeData>>(result).value
+        val paint = assertIs<SvgGlyphPaint.Paint>(data.glyphPaint(GlyphId(1))).paint
+        val composite = assertIs<GlyphPaintNode.Composite>(paint.nodes[paint.rootNode])
+        assertEquals(GlyphPaintCompositionMode.DESTINATION_IN, composite.mode)
+        val mask = assertIs<GlyphPaintNode.Solid>(paint.nodes[composite.source])
+        assertEquals(0.5, mask.opacity)
+    }
+
+    @Test
+    fun groupWithoutOpacityProducesNoComposite() {
+        val result = SvgOpenTypeReader.read(
+            svgTable("<svg xmlns=\"http://www.w3.org/2000/svg\" id=\"glyph1\"><g><path fill=\"#112233\" d=\"M0 0L1 0Z\"/></g></svg>"),
+            glyphCount = 2,
+            profile = opacityProfile(),
+            unitsPerEm = 1000,
+        )
+
+        val data = assertIs<FontOperationResult.Success<SvgOpenTypeData>>(result).value
+        val paint = assertIs<SvgGlyphPaint.Paint>(data.glyphPaint(GlyphId(1))).paint
+        assertTrue(paint.nodes.none { it is GlyphPaintNode.Composite })
+    }
+
+    @Test
+    fun groupWithFullOpacityProducesNoComposite() {
+        val result = SvgOpenTypeReader.read(
+            svgTable("<svg xmlns=\"http://www.w3.org/2000/svg\" id=\"glyph1\"><g opacity=\"1\"><path fill=\"#112233\" d=\"M0 0L1 0Z\"/></g></svg>"),
+            glyphCount = 2,
+            profile = opacityProfile(),
+            unitsPerEm = 1000,
+        )
+
+        val data = assertIs<FontOperationResult.Success<SvgOpenTypeData>>(result).value
+        val paint = assertIs<SvgGlyphPaint.Paint>(data.glyphPaint(GlyphId(1))).paint
+        assertTrue(paint.nodes.none { it is GlyphPaintNode.Composite })
+    }
+
+    @Test
+    fun rejectsGroupOpacityWhenProfileDoesNotAcceptComposite() {
+        val result = SvgOpenTypeReader.read(
+            svgTable("<svg xmlns=\"http://www.w3.org/2000/svg\" id=\"glyph1\"><g opacity=\"0.5\"><path fill=\"#112233\" d=\"M0 0L1 0Z\"/></g></svg>"),
+            glyphCount = 2,
+            profile = profile(),
+            unitsPerEm = 1000,
+        )
+
+        val failure = assertIs<FontOperationResult.Failure>(result)
+        assertIs<FontError.UnsupportedRepresentationProfile>(failure.error)
+    }
+
+    @Test
+    fun nestedOpacityGroupsWrapEachLevel() {
+        val result = SvgOpenTypeReader.read(
+            svgTable("<svg xmlns=\"http://www.w3.org/2000/svg\" id=\"glyph1\"><g opacity=\"0.5\"><g opacity=\"0.5\"><path fill=\"#112233\" d=\"M0 0L1 0Z\"/></g></g></svg>"),
+            glyphCount = 2,
+            profile = opacityProfile(),
+            unitsPerEm = 1000,
+        )
+
+        val data = assertIs<FontOperationResult.Success<SvgOpenTypeData>>(result).value
+        val paint = assertIs<SvgGlyphPaint.Paint>(data.glyphPaint(GlyphId(1))).paint
+        assertEquals(2, paint.nodes.count { it is GlyphPaintNode.Composite })
+    }
+
+    @Test
+    fun rejectsInvalidGroupOpacity() {
+        val result = SvgOpenTypeReader.read(
+            svgTable("<svg xmlns=\"http://www.w3.org/2000/svg\" id=\"glyph1\"><g opacity=\"abc\"><path fill=\"#112233\" d=\"M0 0L1 0Z\"/></g></svg>"),
+            glyphCount = 2,
+            profile = opacityProfile(),
+            unitsPerEm = 1000,
+        )
+
+        val failure = assertIs<FontOperationResult.Failure>(result)
+        assertIs<FontError.FontDataFailure>(failure.error)
+    }
+
     private fun profile(
         maxDepth: Int = 4,
         maxSourceBytes: Int = 4_096,
@@ -617,6 +703,43 @@ class SvgOpenTypeReaderTest {
             maxSvgDocuments = 1,
             maxSvgTransformOperations = 4,
             maxClips = 4,
+        ),
+        outlineProfile = OutlineProfile(
+            maxBytes = 4_096,
+            maxContours = 2,
+            maxPoints = 8,
+            maxCompositeDepth = 1,
+            maxCompositeComponents = 1,
+        ),
+        schemaVersion = 4,
+    )
+
+    private fun opacityProfile(
+        maxDepth: Int = 8,
+        maxNodes: Int = 16,
+        maxPaths: Int = 4,
+    ): PaintGraphProfile = PaintGraphProfile(
+        acceptedNodeKinds = listOf(
+            GlyphPaintNodeKind.PATH,
+            GlyphPaintNodeKind.GROUP,
+            GlyphPaintNodeKind.SOLID,
+            GlyphPaintNodeKind.COMPOSITE,
+            GlyphPaintNodeKind.TRANSFORM,
+        ),
+        acceptedCompositionModes = listOf(
+            GlyphPaintCompositionMode.SOURCE_OVER,
+            GlyphPaintCompositionMode.DESTINATION_IN,
+        ),
+        limits = PaintGraphLimits(
+            maxNodes = maxNodes,
+            maxReferences = 16,
+            maxDepth = maxDepth,
+            maxSourceBytes = 4_096,
+            maxPaths = maxPaths,
+            maxSvgDocuments = 1,
+            maxSvgTransformOperations = 4,
+            maxTransforms = 4,
+            maxComposites = 4,
         ),
         outlineProfile = OutlineProfile(
             maxBytes = 4_096,

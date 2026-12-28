@@ -131,6 +131,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The documentation site now embeds the API reference for the Kalligraphie modules.
 
 ### Added
+- `:kalligraphie:font:sfnt` accepts the `opacity` attribute on SVG groups: a group with `opacity` below
+  `1.0` wraps its children's paint in a `Composite` node — a `Solid` mask at the group opacity
+  composited with `DESTINATION_IN` over the children grouped under `SOURCE_OVER`. This multiplies the
+  group's alpha, the portable equivalent of a renderer saving a layer, painting the children at full
+  opacity, and restoring with the group alpha. Requires a profile accepting `SOLID`, `COMPOSITE`,
+  `GROUP` and `DESTINATION_IN`.
 - `:kalligraphie:font:sfnt` tolerates unknown attributes on every SVG shape (`path`, `rect`, `circle`,
   `ellipse`, `polygon`, `polyline`, `line`, `image`, `use`): they are ignored instead of rejected, so
   documents carrying editor metadata (`sodipodi:nodetypes`, `inkscape:connector-curvature`, …) parse.

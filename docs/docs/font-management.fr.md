@@ -775,6 +775,14 @@ contour peignent comme des racines séparées sous un `Group`. Les références 
 dégradé pour le contour et les tableaux de tirets autres que `none` ne sont pas
 pris en charge.
 
+Un groupe `g` accepte `opacity` : en dessous de `1.0`, le paint des enfants est
+enveloppé dans un nœud `Composite` — un masque `Solid` à l’opacité du groupe
+composé avec `DESTINATION_IN` au-dessus des enfants groupés sous `SOURCE_OVER`.
+Cela multiplie l’alpha du groupe, conformément à la sémantique SVG où l’opacité
+du groupe s’applique au composite des enfants, et non à chaque enfant
+individuellement. Le profil doit accepter `SOLID`, `COMPOSITE`, `GROUP` et
+`DESTINATION_IN`.
+
 Le sous-ensemble ne prend pas en charge les coordonnées en
 pourcentage ou valeurs par défaut de l’espace utilisateur qui dépendent du
 viewport, `rgba()` et l’hexadécimal à huit chiffres, `href` et `xlink:href` hors de

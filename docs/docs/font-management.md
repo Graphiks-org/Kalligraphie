@@ -679,6 +679,13 @@ with `fill="none"` and a visible stroke paints its stroke as a schema-4
 `StrokePath` node; fill and stroke paint as separate roots under a `Group`.
 Gradient stroke references and dash arrays other than `none` are unsupported.
 
+A group `g` accepts `opacity`: below `1.0`, the children's paint is wrapped in
+a `Composite` node — a `Solid` mask at the group opacity composited with
+`DESTINATION_IN` over the children grouped under `SOURCE_OVER`. This multiplies
+the group's alpha, matching the SVG semantics where group opacity applies to
+the composite of the children, not to each child individually. The profile must
+accept `SOLID`, `COMPOSITE`, `GROUP` and `DESTINATION_IN`.
+
 The subset does not support viewport-dependent user-space percentage
 coordinates or defaults, `rgba()` and eight-digit hex colors, `href` and `xlink:href` outside
 `use` and `image`, radial `fr`, non-concentric radial focus,
