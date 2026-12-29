@@ -138,6 +138,29 @@ class IosSystemFontCatalogTest {
     }
 
     @Test
+    fun thrownCaptureFailureIsContainedAsSkipDiagnostic() {
+        val registry = FakeFontRegistry(count = 3) { index, _ ->
+            if (index == 1) throw IllegalStateException("Fake capture throw.")
+            FontOperationResult.Success(IosRegisteredFont(minimalFontBytes("Fake Family $index")))
+        }
+
+        // The seam contract is that open() returns a typed result and never throws;
+        // capturing any escaped exception as a value turns a contract violation into
+        // an assertion failure instead of a test error.
+        val outcome: Any = try {
+            IosSystemFontCatalog.open(registry = registry)
+        } catch (failure: Throwable) {
+            failure
+        }
+
+        val success = assertIs<FontOperationResult.Success<FontCatalogSnapshot>>(outcome)
+        assertEquals(2, success.value.faces.size, "fonts after the throwing index must still be captured")
+        assertEquals(listOf(0, 1, 2), registry.captureCalls)
+        assertTrue(success.diagnostics.any { it.code == "font.ios.registered-font-unassemblable" })
+        assertEquals(1, registry.closeCalls, "open must close the registry after a contained throw")
+    }
+
+    @Test
     fun allCaptureFailuresYieldNoCapturableFonts() {
         val registry = FakeFontRegistry(count = 2) { _, _ ->
             FontOperationResult.Failure(

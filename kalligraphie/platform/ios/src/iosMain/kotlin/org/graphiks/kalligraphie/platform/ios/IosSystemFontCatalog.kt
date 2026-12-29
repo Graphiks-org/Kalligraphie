@@ -182,7 +182,19 @@ public object IosSystemFontCatalog {
                 if (entries.size >= options.maxFaces) { diagnostics.limit("Accepted face limit reached."); break }
                 if (inspected >= options.maxFonts) { diagnostics.limit("Registered font limit reached."); break }
                 inspected++
-                when (val captured = sourceRegistry.captureFont(index, options.maxSourceBytes, cancellationToken)) {
+                val captured = try {
+                    sourceRegistry.captureFont(index, options.maxSourceBytes, cancellationToken)
+                } catch (failure: Throwable) {
+                    // Contain a registry that violates the documented "never thrown"
+                    // contract: one broken font becomes a bounded skip diagnostic
+                    // instead of escaping open() as an exception.
+                    diagnostics.add(
+                        "font.ios.registered-font-unassemblable",
+                        "A registered font could not be captured: ${failure.message ?: failure::class.simpleName}.",
+                    )
+                    continue
+                }
+                when (captured) {
                     is FontOperationResult.Cancelled -> return FontOperationResult.Cancelled(diagnostics.values())
                     is FontOperationResult.Failure -> diagnostics.addAll(captured.diagnostics.ifEmpty { listOf(captured.error.toDiagnostic()) })
                     is FontOperationResult.Success -> {
