@@ -232,4 +232,3 @@ private fun sourceByteLimitExceeded(): FontOperationResult.Failure =
             FontDiagnosticLocation.Source,
         ),
     )
-
