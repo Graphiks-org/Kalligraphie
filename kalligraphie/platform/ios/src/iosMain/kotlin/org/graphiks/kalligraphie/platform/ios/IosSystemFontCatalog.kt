@@ -40,74 +40,48 @@ public class IosRegisteredFont(
  * platform-visible set. Implementations must be read-only and must not mutate
  * caller state.
  *
- * The capture-session contract is the [availableFontCount]/[captureFont]/[close]
- * triple: a cheap descriptor count, a bounded and cancellable per-font copy and
- * assembly returning typed results, and the release of every held CoreFoundation
- * object. The default bodies below are **temporary compatibility shims** over the
- * legacy aggregate [availableFonts] path; they keep existing implementations
- * source- and behavior-compatible until the catalog captures through the session
- * contract and the aggregate method is removed.
+ * One instance owns one capture session: [availableFontCount] is a cheap
+ * descriptor count, [captureFont] copies and assembles a single font within the
+ * supplied bounds, and [close] releases every held CoreFoundation object.
+ * [IosSystemFontCatalog.open] consumes the registry it is given — it calls
+ * [close] on every exit after acquisition — so a supplied registry must not be
+ * reused.
  */
-public fun interface IosFontRegistry {
-    /** Returns the fonts the platform currently exposes to this process. */
-    public fun availableFonts(): List<IosRegisteredFont>
-
+public interface IosFontRegistry {
     /**
      * Returns how many fonts the platform currently exposes to this process.
      *
      * The count must be cheap: it enumerates collection descriptors only and
-     * never copies or assembles font tables. The default shim materializes the
-     * legacy aggregate list and is replaced by a real count in the final design.
+     * never copies or assembles font tables. Construction and count failures
+     * surface as `font.ios.registry-unavailable` in the catalog.
      */
-    public fun availableFontCount(): Int = availableFonts().size
+    public fun availableFontCount(): Int
 
     /**
      * Copies and assembles the registered font at [index] into a standalone SFNT
      * container, rejecting the capture before any table read that would exceed
-     * [maxSourceBytes] and observing [cancellationToken] between tables.
+     * [maxSourceBytes] and observing [cancellationToken] between tables and
+     * before potentially large reads.
      *
      * Per-font copy and assembly failures are returned as typed
      * [FontOperationResult.Failure] results — never thrown — and cancellation as
      * [FontOperationResult.Cancelled], so one unusable font never fails a whole
-     * capture. The default shim delegates to the legacy aggregate list and is
-     * replaced by a bounded per-font capture in the final design.
+     * capture. Indices outside `0 until availableFontCount()` are rejected with a
+     * typed failure before any platform call.
      */
     public fun captureFont(
         index: Int,
         maxSourceBytes: Int,
         cancellationToken: CancellationToken,
-    ): FontOperationResult<IosRegisteredFont> {
-        if (cancellationToken.isCancellationRequested()) return FontOperationResult.Cancelled()
-        return try {
-            val fonts = availableFonts()
-            if (index !in fonts.indices) {
-                FontOperationResult.Failure(
-                    FontError.FontDataFailure(
-                        "font.ios.registered-font-unassemblable",
-                        "Capture index $index is outside the ${fonts.size} registered fonts.",
-                        FontDiagnosticLocation.Source,
-                    ),
-                )
-            } else {
-                FontOperationResult.Success(fonts[index])
-            }
-        } catch (failure: Throwable) {
-            FontOperationResult.Failure(
-                FontError.FontDataFailure(
-                    "font.ios.registered-font-unassemblable",
-                    "A registered font could not be captured: ${failure.message ?: failure::class.simpleName}.",
-                    FontDiagnosticLocation.Source,
-                ),
-            )
-        }
-    }
+    ): FontOperationResult<IosRegisteredFont>
 
     /**
      * Releases every CoreFoundation collection, descriptor and font object this
-     * registry holds. Idempotent and must not throw; called by the catalog on
-     * every exit once the registry has been acquired.
+     * registry holds. Idempotent, must not throw, and renders the registry
+     * unusable; called by the catalog on every exit once the registry has been
+     * acquired.
      */
-    public fun close() {}
+    public fun close()
 }
 
 /** Immutable positive bounds for one CoreText-registry capture. */
@@ -152,9 +126,16 @@ public object IosSystemFontCatalog {
     /**
      * Enumerates the CoreText registry and captures the portable catalogue.
      *
+     * Cancellation, [IosSystemFontCatalogOptions.maxFonts] and
+     * [IosSystemFontCatalogOptions.maxFaces] are checked before every per-font
+     * capture, so enumeration and assembly stop at those bounds instead of
+     * materializing the whole registry up front.
+     *
      * @param registry platform registry seam; defaults to the CoreText-backed
      * implementation so a registry failure is a typed error rather than a thrown
-     * exception.
+     * exception. A supplied registry is **consumed** by this call: [open] closes
+     * it on every exit after acquisition — count failure, cancellation, per-font
+     * failure and success alike — and it must not be reused.
      */
     public fun open(
         options: IosSystemFontCatalogOptions = IosSystemFontCatalogOptions(),
@@ -170,63 +151,79 @@ public object IosSystemFontCatalog {
                 "The CoreText registry is unavailable: ${failure.message ?: failure::class.simpleName}.",
             )
         }
-        val registered = try {
-            sourceRegistry.availableFonts()
-        } catch (failure: Throwable) {
-            return failure(
-                "font.ios.registry-unavailable",
-                "The CoreText registry could not be enumerated: ${failure.message ?: failure::class.simpleName}.",
-            )
-        }
-        if (registered.isEmpty()) {
-            return failure("font.ios.no-registered-fonts", "The CoreText registry reported no fonts.")
-        }
+        try {
+            val count = try {
+                sourceRegistry.availableFontCount()
+            } catch (failure: Throwable) {
+                return failure(
+                    "font.ios.registry-unavailable",
+                    "The CoreText registry could not be enumerated: ${failure.message ?: failure::class.simpleName}.",
+                )
+            }
+            if (count < 0) {
+                return failure(
+                    "font.ios.registry-unavailable",
+                    "The CoreText registry reported an invalid font count: $count.",
+                )
+            }
+            if (count == 0) {
+                return failure("font.ios.no-registered-fonts", "The CoreText registry reported no fonts.")
+            }
 
-        val diagnostics = Diagnostics(options.maxDiagnostics)
-        val entries = ArrayList<EmbeddedFontCatalogEntry>()
-        val seen = HashSet<FontSourceId>()
-        var retainedBytes = 0L
-        var inspected = 0
-        for (font in registered) {
-            if (cancellationToken.isCancellationRequested()) return FontOperationResult.Cancelled(diagnostics.values())
-            if (entries.size >= options.maxFaces) { diagnostics.limit("Accepted face limit reached."); break }
-            if (inspected >= options.maxFonts) { diagnostics.limit("Registered font limit reached."); break }
-            inspected++
-            val bytes = font.bytes
-            if (bytes.isEmpty()) {
-                diagnostics.add("font.ios.registered-font-empty", "A registered font carried no tables.")
-                continue
-            }
-            if (bytes.size > options.maxSourceBytes) {
-                diagnostics.limit("Source byte limit reached.")
-                continue
-            }
-            val source = FontSource(bytes, FontSourceProvenance("coretext-registry"))
-            if (!seen.add(source.id)) continue
-            if (retainedBytes + bytes.size > options.maxTotalSourceBytes) {
-                diagnostics.limit("Aggregate source byte limit reached.")
-                continue
-            }
-            when (val parsed = SfntReader.readMetadata(source)) {
-                is FontOperationResult.Success -> {
-                    if (entries.size >= options.maxFaces) { diagnostics.limit("Accepted face limit reached."); break }
-                    entries += EmbeddedFontCatalogEntry(source, parsed.value, 0)
-                    diagnostics.addAll(parsed.diagnostics)
-                    retainedBytes += bytes.size
+            val diagnostics = Diagnostics(options.maxDiagnostics)
+            val entries = ArrayList<EmbeddedFontCatalogEntry>()
+            val seen = HashSet<FontSourceId>()
+            var retainedBytes = 0L
+            var inspected = 0
+            for (index in 0 until count) {
+                if (cancellationToken.isCancellationRequested()) return FontOperationResult.Cancelled(diagnostics.values())
+                if (entries.size >= options.maxFaces) { diagnostics.limit("Accepted face limit reached."); break }
+                if (inspected >= options.maxFonts) { diagnostics.limit("Registered font limit reached."); break }
+                inspected++
+                when (val captured = sourceRegistry.captureFont(index, options.maxSourceBytes, cancellationToken)) {
+                    is FontOperationResult.Cancelled -> return FontOperationResult.Cancelled(diagnostics.values())
+                    is FontOperationResult.Failure -> diagnostics.addAll(captured.diagnostics.ifEmpty { listOf(captured.error.toDiagnostic()) })
+                    is FontOperationResult.Success -> {
+                        val bytes = captured.value.bytes
+                        if (bytes.isEmpty()) {
+                            diagnostics.add("font.ios.registered-font-empty", "A registered font carried no tables.")
+                            continue
+                        }
+                        if (bytes.size > options.maxSourceBytes) {
+                            diagnostics.limit("Source byte limit reached.")
+                            continue
+                        }
+                        val source = FontSource(bytes, FontSourceProvenance("coretext-registry"))
+                        if (!seen.add(source.id)) continue
+                        if (retainedBytes + bytes.size > options.maxTotalSourceBytes) {
+                            diagnostics.limit("Aggregate source byte limit reached.")
+                            continue
+                        }
+                        when (val parsed = SfntReader.readMetadata(source)) {
+                            is FontOperationResult.Success -> {
+                                if (entries.size >= options.maxFaces) { diagnostics.limit("Accepted face limit reached."); break }
+                                entries += EmbeddedFontCatalogEntry(source, parsed.value, 0)
+                                diagnostics.addAll(parsed.diagnostics)
+                                retainedBytes += bytes.size
+                            }
+
+                            is FontOperationResult.Failure -> diagnostics.addAll(parsed.diagnostics.ifEmpty { listOf(parsed.error.toDiagnostic()) })
+                            is FontOperationResult.Cancelled -> return FontOperationResult.Cancelled(diagnostics.values())
+                        }
+                    }
                 }
-
-                is FontOperationResult.Failure -> diagnostics.addAll(parsed.diagnostics.ifEmpty { listOf(parsed.error.toDiagnostic()) })
-                is FontOperationResult.Cancelled -> return FontOperationResult.Cancelled(diagnostics.values())
             }
+            if (entries.isEmpty()) {
+                return failure("font.ios.no-capturable-fonts", "No registered font face could be captured.")
+            }
+            val generation = FontCatalogGeneration(
+                FontProviderId("ios-coretext-registry"),
+                "ios-coretext-${++generationCounter}",
+            )
+            return FontOperationResult.Success(EmbeddedFontCatalog(generation, entries), diagnostics.values())
+        } finally {
+            sourceRegistry.close()
         }
-        if (entries.isEmpty()) {
-            return failure("font.ios.no-capturable-fonts", "No registered font face could be captured.")
-        }
-        val generation = FontCatalogGeneration(
-            FontProviderId("ios-coretext-registry"),
-            "ios-coretext-${++generationCounter}",
-        )
-        return FontOperationResult.Success(EmbeddedFontCatalog(generation, entries), diagnostics.values())
     }
 
     private fun failure(code: String, message: String): FontOperationResult.Failure =
