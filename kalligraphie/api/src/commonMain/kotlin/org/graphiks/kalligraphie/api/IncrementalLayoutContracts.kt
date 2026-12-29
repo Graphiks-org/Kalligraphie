@@ -123,7 +123,7 @@ public class TextChangeSet private constructor(
     ): TextIndex? {
         if (target.version != targetVersion || !sourceBoundary.usesVersion(sourceVersion)) return null
         var shift = 0
-        changes.forEach { change ->
+        changes.forEachIndexed { index, change ->
             val sourceStart = change.sourceRange.start.ordinal
             val sourceEnd = change.sourceRange.endExclusive.ordinal
             val targetStart = change.insertedTargetRange.start.ordinal
@@ -133,7 +133,20 @@ public class TextChangeSet private constructor(
                 return target.textIndexAtScalarBoundary(if (afterInsertion) targetEnd else targetStart)
             }
             if (boundary == sourceStart) return target.textIndexAtScalarBoundary(targetStart)
-            if (boundary == sourceEnd) return target.textIndexAtScalarBoundary(targetEnd)
+            if (boundary == sourceEnd) {
+                // A normalized zero-width insertion at the same source boundary follows this
+                // replacement in logical order, so the after-insertion side must look ahead to it.
+                val next = changes.getOrNull(index + 1)
+                if (
+                    afterInsertion &&
+                    next != null &&
+                    next.sourceRange.start == next.sourceRange.endExclusive &&
+                    next.sourceRange.start.ordinal == boundary
+                ) {
+                    return target.textIndexAtScalarBoundary(next.insertedTargetRange.endExclusive.ordinal)
+                }
+                return target.textIndexAtScalarBoundary(targetEnd)
+            }
             if (boundary in (sourceStart + 1) until sourceEnd) return null
             if (boundary > sourceEnd || (sourceStart == sourceEnd && boundary > sourceStart)) {
                 shift += (targetEnd - targetStart) - (sourceEnd - sourceStart)
@@ -144,7 +157,8 @@ public class TextChangeSet private constructor(
 
     /**
      * Maps an unchanged source [range] into [target], returning `null` when any edit intersects
-     * its interior. Insertions exactly at an edge are assigned outside the mapped range.
+     * its interior. Insertions exactly at an edge are assigned outside the mapped range. An empty
+     * range maps to one repeated boundary on the before-insertion side of any edge insertion.
      */
     public fun mapUnchangedSourceRangeToTarget(range: TextRange, target: TextSnapshot): TextRange? {
         if (!range.start.usesVersion(sourceVersion) || target.version != targetVersion) return null
@@ -156,6 +170,12 @@ public class TextChangeSet private constructor(
             }
         }
         if (intersectsChange) return null
+        if (range.start == range.endExclusive) {
+            // An empty range has no interior to assign an edge insertion to; map its single
+            // boundary once on the before-insertion side so the result can never invert.
+            val mapped = mapSourceBoundaryToTarget(range.start, target, afterInsertion = false) ?: return null
+            return TextRange(mapped, mapped)
+        }
         val start = mapSourceBoundaryToTarget(range.start, target, afterInsertion = true) ?: return null
         val end = mapSourceBoundaryToTarget(range.endExclusive, target, afterInsertion = false) ?: return null
         return TextRange(start, end)
