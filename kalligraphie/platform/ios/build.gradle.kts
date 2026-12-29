@@ -16,6 +16,9 @@ kotlin {
         }
         iosSimulatorArm64Test.dependencies {
             implementation(kotlin("test"))
+            // Real-thread concurrency for the generation-ownership test;
+            // mirrors the shaping module's commonTest coroutines pattern.
+            implementation(libs.kotlinx.coroutines.test)
         }
     }
 }

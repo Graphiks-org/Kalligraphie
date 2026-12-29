@@ -1,7 +1,9 @@
-@file:OptIn(org.graphiks.kalligraphie.api.KalligraphieInternalApi::class)
+@file:OptIn(org.graphiks.kalligraphie.api.KalligraphieInternalApi::class, kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
 
 package org.graphiks.kalligraphie.platform.ios
 
+import kotlin.concurrent.atomics.AtomicLong
+import kotlin.concurrent.atomics.incrementAndFetch
 import org.graphiks.kalligraphie.api.CancellationToken
 import org.graphiks.kalligraphie.api.FontCatalogGeneration
 import org.graphiks.kalligraphie.api.FontCatalogSnapshot
@@ -121,7 +123,7 @@ public class IosSystemFontCatalogOptions(
  * partial catalogue.
  */
 public object IosSystemFontCatalog {
-    private var generationCounter = 0L
+    private val generationCounter = AtomicLong(0)
 
     /**
      * Enumerates the CoreText registry and captures the portable catalogue.
@@ -218,7 +220,7 @@ public object IosSystemFontCatalog {
             }
             val generation = FontCatalogGeneration(
                 FontProviderId("ios-coretext-registry"),
-                "ios-coretext-${++generationCounter}",
+                "ios-coretext-${generationCounter.incrementAndFetch()}",
             )
             return FontOperationResult.Success(EmbeddedFontCatalog(generation, entries), diagnostics.values())
         } finally {

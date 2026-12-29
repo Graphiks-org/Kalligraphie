@@ -1,5 +1,11 @@
 package org.graphiks.kalligraphie.platform.ios
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -183,6 +189,30 @@ class IosSystemFontCatalogTest {
     }
 
     @Test
+    fun concurrentOpensMintDistinctGenerations() = runTest {
+        val start = CompletableDeferred<Unit>()
+        val generations = coroutineScope {
+            val jobs = (1..GENERATION_WORKERS).map {
+                async(Dispatchers.Default) {
+                    start.await()
+                    (1..GENERATION_OPENS_PER_WORKER).map {
+                        val result = IosSystemFontCatalog.open(registry = FakeFontRegistry(count = 1))
+                        assertIs<FontOperationResult.Success<FontCatalogSnapshot>>(result).value.generation.value
+                    }
+                }
+            }
+            start.complete(Unit)
+            jobs.awaitAll().flatten()
+        }
+
+        assertEquals(
+            GENERATION_WORKERS * GENERATION_OPENS_PER_WORKER,
+            generations.toSet().size,
+            "every concurrent open must mint a distinct generation",
+        )
+    }
+
+    @Test
     fun refusesAnEmptyRegistryWithATypedError() {
         val registry = FakeFontRegistry(count = 0)
 
@@ -196,6 +226,11 @@ class IosSystemFontCatalogTest {
 
     private fun realRegistryOptions(maxFonts: Int, maxFaces: Int) =
         IosSystemFontCatalogOptions(maxFonts = maxFonts, maxFaces = maxFaces)
+
+    private companion object {
+        const val GENERATION_WORKERS = 32
+        const val GENERATION_OPENS_PER_WORKER = 8
+    }
 
     private fun renderable(): FontAccessRequirementsSnapshot = FontAccessRequirementsSnapshot.renderable(
         OutlineProfile(
