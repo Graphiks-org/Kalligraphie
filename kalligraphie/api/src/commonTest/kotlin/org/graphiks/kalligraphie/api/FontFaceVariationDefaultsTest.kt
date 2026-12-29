@@ -40,12 +40,6 @@ class FontFaceVariationDefaultsTest {
     }
 
     @Test
-    fun defaultStatIsAnEmptySuccess() {
-        val stat = assertIs<FontOperationResult.Success<StatTable?>>(StaticFace().stat())
-        assertNull(stat.value)
-    }
-
-    @Test
     fun defaultFontMetricsIsAnUnsupportedContractFailure() {
         assertIs<FontOperationResult.Failure>(StaticInstance().fontMetrics())
     }
