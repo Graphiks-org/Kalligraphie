@@ -334,7 +334,7 @@ nearest valid caret with a deterministic tie-break.
 all requests, Kalligraphie preserves the complete source and relaxes rules in
 this deterministic order: `KEEP_WITH_NEXT`, `KEEP_TOGETHER`,
 `MIN_LINES_AT_END`, then `MIN_LINES_AT_START`. Every relaxation appears as a
-`FlowCompositionDiagnostic.FragmentationRelaxed`. The single-paragraph JVM
+`FlowCompositionDiagnostic.FragmentationRelaxed`. The single-paragraph
 facade has no following-paragraph relationship to prove, so a requested
 `keepWithNext` is reported through that same relaxation mechanism.
 
