@@ -499,11 +499,19 @@ private class SvgDocumentParser(
     /**
      * Where an element that no glyph target encloses writes. In the OpenType route, a builder thrown away
      * with the element: a definition is validated like a painted shape, and nothing of it accumulates or
-     * counts in a paint graph. In the standalone route, one persistent builder that collects the whole
-     * document into a single paint graph.
+     * counts in a paint graph. In the standalone route, one persistent builder that collects the document
+     * into a single paint graph; paint inside `defs` is validated against a throwaway builder, as in the
+     * OpenType route, and reaches the graph only through a `use` outside defs.
      */
     private val standaloneBuilder: SvgGlyphPaintBuilder? = if (standalone) SvgGlyphPaintBuilder() else null
-    private val unassignedPaint: SvgGlyphPaintBuilder get() = standaloneBuilder ?: SvgGlyphPaintBuilder()
+    /**
+     * How many `defs` elements enclose the document-pass tags being read. An expansion reads no definition
+     * tag again, so the count only moves on the document pass and a `use` expansion inherits the count of
+     * its site: paint met inside `defs` is validated against a throwaway builder, never collected.
+     */
+    private var definitionDepth = 0
+    private val unassignedPaint: SvgGlyphPaintBuilder
+        get() = if (standaloneBuilder != null && definitionDepth == 0) standaloneBuilder else SvgGlyphPaintBuilder()
     /**
      * The builder an element with [glyphTargetId] writes to. In the OpenType route without a glyph
      * target, and outside the standalone route, this is a throwaway: paint outside any glyph target is
@@ -514,7 +522,7 @@ private class SvgDocumentParser(
 
     /** Whether [glyphTargetId] writes to a persistent builder whose nodes can be wrapped on close. */
     private fun hasPersistentBuilder(glyphTargetId: Int?): Boolean =
-        glyphTargetId != null || standaloneBuilder != null
+        glyphTargetId != null || (standaloneBuilder != null && definitionDepth == 0)
     /** The root `svg` was met. */
     private var rootSeen = false
     /** The source of every identified element of the document, by identifier, in document order. */
@@ -658,6 +666,7 @@ private class SvgDocumentParser(
                         profile,
                     )?.let { failure -> return failure }
                 }
+                if (name == "defs") definitionDepth -= 1
                 stack.removeLast()
                 continue
             }
@@ -811,6 +820,7 @@ private class SvgDocumentParser(
                     // An id on defs is tolerated (it names the definition container); other attributes are ignored.
                     if (!selfClosing) {
                         if (stack.size + 1 > profile.limits.maxDepth) return limit("SVG nesting-depth limit exceeded.")
+                        definitionDepth += 1
                         stack.addLast(SvgElement("defs", AffineTransform.identity, null))
                     }
                 }

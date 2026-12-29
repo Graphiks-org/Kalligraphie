@@ -9,6 +9,7 @@ import org.graphiks.kalligraphie.api.GlyphPaintCompositionMode
 import org.graphiks.kalligraphie.api.GlyphPaintIR
 import org.graphiks.kalligraphie.api.GlyphPaintNode
 import org.graphiks.kalligraphie.api.GlyphPaintNodeKind
+import org.graphiks.kalligraphie.api.GlyphPaintPathCommand
 import org.graphiks.kalligraphie.api.OutlineProfile
 import org.graphiks.kalligraphie.api.PaintGraphLimits
 import org.graphiks.kalligraphie.api.PaintGraphProfile
@@ -413,6 +414,133 @@ class SvgDocumentReaderTest {
             SvgDocumentReader.read(document.encodeToByteArray(), profile = profile, unitsPerEm = 1000),
         ).value
         assertTrue(bytesPaint != null, "Expected a paint graph from the ByteArray route, got null")
+    }
+
+    @Test
+    fun defsOnlyPaintsNoInk() {
+        val document = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\">" +
+            "<defs><path id=\"p\" fill=\"#112233\" d=\"M0 0L10 0Z\"/></defs></svg>"
+
+        val paint = assertIs<FontOperationResult.Success<GlyphPaintIR?>>(
+            SvgDocumentReader.read(document, profile = profile(), unitsPerEm = 1000),
+        ).value
+        assertNull(paint)
+    }
+
+    @Test
+    fun defsPlusUsePaintsExactlyOnePathAtTheUseOffset() {
+        val document = "<svg xmlns=\"http://www.w3.org/2000/svg\">" +
+            "<defs><path id=\"p\" fill=\"#112233\" d=\"M0 0L10 0Z\"/></defs>" +
+            "<use href=\"#p\" x=\"5\" y=\"7\"/></svg>"
+
+        val paint = assertIs<FontOperationResult.Success<GlyphPaintIR?>>(
+            SvgDocumentReader.read(document, profile = profile(), unitsPerEm = 1000),
+        ).value
+        assertTrue(paint != null, "Expected a paint graph, got null")
+        val paths = paint.nodes.filterIsInstance<GlyphPaintNode.Path>()
+        assertEquals(1, paths.size)
+        assertEquals(
+            listOf(
+                GlyphPaintPathCommand.MoveTo(5.0, 7.0),
+                GlyphPaintPathCommand.LineTo(15.0, 7.0),
+                GlyphPaintPathCommand.Close,
+            ),
+            paths.single().path.commands,
+        )
+    }
+
+    @Test
+    fun unusedDefinitionsDoNotCountAgainstTheStandaloneGraphLimits() {
+        val definitions = (1..5).joinToString("") { """<path id="p$it" fill="#112233" d="M0 0L10 0Z"/>""" }
+        val document = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs>$definitions</defs>" +
+            "<path fill=\"#112233\" d=\"M0 0L10 0Z\"/></svg>"
+
+        val paint = assertIs<FontOperationResult.Success<GlyphPaintIR?>>(
+            SvgDocumentReader.read(document, profile = profile(maxNodes = 2, maxPaths = 1), unitsPerEm = 1000),
+        ).value
+        assertTrue(paint != null, "Expected a paint graph, got null")
+        assertEquals(1, paint.nodes.filterIsInstance<GlyphPaintNode.Path>().size)
+    }
+
+    @Test
+    fun malformedDefinitionsStillFailWithTheTypedError() {
+        // A definition is validated where it stands, painted or not.
+        val document = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\">" +
+            "<defs><rect id=\"crooked\" width=\"x\" height=\"4\" fill=\"#112233\"/></defs></svg>"
+
+        val failure = assertIs<FontOperationResult.Failure>(
+            SvgDocumentReader.read(document, profile = profile(), unitsPerEm = 1000),
+        )
+        assertEquals("font.svg.invalid-rect", assertIs<FontError.FontDataFailure>(failure.error).code)
+    }
+
+    @Test
+    fun groupDefsPlusUsePaintsOnce() {
+        val document = "<svg xmlns=\"http://www.w3.org/2000/svg\">" +
+            "<defs><g id=\"g\"><rect x=\"1\" y=\"2\" width=\"3\" height=\"4\" fill=\"#112233\"/></g></defs>" +
+            "<use href=\"#g\"/></svg>"
+
+        val paint = assertIs<FontOperationResult.Success<GlyphPaintIR?>>(
+            SvgDocumentReader.read(document, profile = profile(), unitsPerEm = 1000),
+        ).value
+        assertTrue(paint != null, "Expected a paint graph, got null")
+        val paths = paint.nodes.filterIsInstance<GlyphPaintNode.Path>()
+        assertEquals(1, paths.size)
+        assertEquals(
+            listOf(
+                GlyphPaintPathCommand.MoveTo(1.0, 2.0),
+                GlyphPaintPathCommand.LineTo(4.0, 2.0),
+                GlyphPaintPathCommand.LineTo(4.0, 6.0),
+                GlyphPaintPathCommand.LineTo(1.0, 6.0),
+                GlyphPaintPathCommand.Close,
+            ),
+            paths.single().path.commands,
+        )
+    }
+
+    @Test
+    fun useInsideDefsAlonePaintsNothing() {
+        val document = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\">" +
+            "<defs><path id=\"p\" fill=\"#112233\" d=\"M0 0L10 0Z\"/><use id=\"u\" href=\"#p\"/></defs></svg>"
+
+        val paint = assertIs<FontOperationResult.Success<GlyphPaintIR?>>(
+            SvgDocumentReader.read(document, profile = profile(), unitsPerEm = 1000),
+        ).value
+        assertNull(paint)
+    }
+
+    @Test
+    fun useInsideDefsPaintsOnceWhenExternallyReferenced() {
+        val document = "<svg xmlns=\"http://www.w3.org/2000/svg\">" +
+            "<defs><path id=\"p\" fill=\"#112233\" d=\"M0 0L10 0Z\"/><use id=\"u\" href=\"#p\" x=\"5\" y=\"7\"/></defs>" +
+            "<use href=\"#u\" x=\"100\" y=\"200\"/></svg>"
+
+        val paint = assertIs<FontOperationResult.Success<GlyphPaintIR?>>(
+            SvgDocumentReader.read(document, profile = profile(), unitsPerEm = 1000),
+        ).value
+        assertTrue(paint != null, "Expected a paint graph, got null")
+        val paths = paint.nodes.filterIsInstance<GlyphPaintNode.Path>()
+        assertEquals(1, paths.size)
+        assertEquals(
+            listOf(
+                GlyphPaintPathCommand.MoveTo(105.0, 207.0),
+                GlyphPaintPathCommand.LineTo(115.0, 207.0),
+                GlyphPaintPathCommand.Close,
+            ),
+            paths.single().path.commands,
+        )
+    }
+
+    @Test
+    fun nonIdentifiedDefsChildrenRemainRejected() {
+        val document = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\">" +
+            "<defs><path fill=\"#112233\" d=\"M0 0L10 0Z\"/></defs></svg>"
+
+        val failure = assertIs<FontOperationResult.Failure>(
+            SvgDocumentReader.read(document, profile = profile(), unitsPerEm = 1000),
+        )
+        val error = assertIs<FontError.UnsupportedRepresentationProfile>(failure.error)
+        assertEquals("SVG defs children must be identified reusable elements, clip paths or gradients.", error.message)
     }
 
     /** The painted node below the optional viewBox placement Transform. */
