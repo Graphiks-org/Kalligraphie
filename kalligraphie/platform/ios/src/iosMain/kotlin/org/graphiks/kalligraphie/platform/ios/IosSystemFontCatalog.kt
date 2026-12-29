@@ -39,10 +39,75 @@ public class IosRegisteredFont(
  * implementation so a catalogue can be exercised against a deterministic
  * platform-visible set. Implementations must be read-only and must not mutate
  * caller state.
+ *
+ * The capture-session contract is the [availableFontCount]/[captureFont]/[close]
+ * triple: a cheap descriptor count, a bounded and cancellable per-font copy and
+ * assembly returning typed results, and the release of every held CoreFoundation
+ * object. The default bodies below are **temporary compatibility shims** over the
+ * legacy aggregate [availableFonts] path; they keep existing implementations
+ * source- and behavior-compatible until the catalog captures through the session
+ * contract and the aggregate method is removed.
  */
 public fun interface IosFontRegistry {
     /** Returns the fonts the platform currently exposes to this process. */
     public fun availableFonts(): List<IosRegisteredFont>
+
+    /**
+     * Returns how many fonts the platform currently exposes to this process.
+     *
+     * The count must be cheap: it enumerates collection descriptors only and
+     * never copies or assembles font tables. The default shim materializes the
+     * legacy aggregate list and is replaced by a real count in the final design.
+     */
+    public fun availableFontCount(): Int = availableFonts().size
+
+    /**
+     * Copies and assembles the registered font at [index] into a standalone SFNT
+     * container, rejecting the capture before any table read that would exceed
+     * [maxSourceBytes] and observing [cancellationToken] between tables.
+     *
+     * Per-font copy and assembly failures are returned as typed
+     * [FontOperationResult.Failure] results — never thrown — and cancellation as
+     * [FontOperationResult.Cancelled], so one unusable font never fails a whole
+     * capture. The default shim delegates to the legacy aggregate list and is
+     * replaced by a bounded per-font capture in the final design.
+     */
+    public fun captureFont(
+        index: Int,
+        maxSourceBytes: Int,
+        cancellationToken: CancellationToken,
+    ): FontOperationResult<IosRegisteredFont> {
+        if (cancellationToken.isCancellationRequested()) return FontOperationResult.Cancelled()
+        return try {
+            val fonts = availableFonts()
+            if (index !in fonts.indices) {
+                FontOperationResult.Failure(
+                    FontError.FontDataFailure(
+                        "font.ios.registered-font-unassemblable",
+                        "Capture index $index is outside the ${fonts.size} registered fonts.",
+                        FontDiagnosticLocation.Source,
+                    ),
+                )
+            } else {
+                FontOperationResult.Success(fonts[index])
+            }
+        } catch (failure: Throwable) {
+            FontOperationResult.Failure(
+                FontError.FontDataFailure(
+                    "font.ios.registered-font-unassemblable",
+                    "A registered font could not be captured: ${failure.message ?: failure::class.simpleName}.",
+                    FontDiagnosticLocation.Source,
+                ),
+            )
+        }
+    }
+
+    /**
+     * Releases every CoreFoundation collection, descriptor and font object this
+     * registry holds. Idempotent and must not throw; called by the catalog on
+     * every exit once the registry has been acquired.
+     */
+    public fun close() {}
 }
 
 /** Immutable positive bounds for one CoreText-registry capture. */
