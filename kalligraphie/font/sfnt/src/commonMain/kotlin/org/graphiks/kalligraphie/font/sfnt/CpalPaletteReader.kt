@@ -50,9 +50,10 @@ public object CpalPaletteReader {
 
         val paletteIndicesEnd = checkedRangeEnd(CPAL_V0_HEADER_LENGTH, paletteCount * 2, table.size)
             ?: return invalid("font.cpal.truncated", "CPAL palette indices are truncated.", "CPAL")
-        val colorRecordsEnd = checkedRangeEnd(colorRecordsOffset, colorRecordCount.toLong() * COLOR_RECORD_LENGTH, table.size)
+        // Bounds-check the color-record range; overlap is determined by where the records start.
+        checkedRangeEnd(colorRecordsOffset, colorRecordCount.toLong() * COLOR_RECORD_LENGTH, table.size)
             ?: return invalid("font.cpal.truncated", "CPAL color records are truncated.", "CPAL")
-        if (colorRecordsEnd < paletteIndicesEnd) return invalid("font.cpal.invalid-table", "CPAL color records overlap the palette-index header.", "CPAL")
+        if (colorRecordsOffset < paletteIndicesEnd) return invalid("font.cpal.invalid-table", "CPAL color records overlap the palette-index header.", "CPAL")
 
         if (version == 1 && !validMetadata(table, paletteCount, entryCount)) {
             return invalid("font.cpal.truncated", "CPAL version 1 metadata arrays are truncated.", "CPAL")
@@ -90,8 +91,8 @@ public object CpalPaletteReader {
         val colorRecordsOffset = readUInt32(table, 8)?.toLong() ?: return null
         if (entryCount == 0 || paletteCount == 0) return null
         val paletteIndicesEnd = checkedRangeEnd(CPAL_V0_HEADER_LENGTH, paletteCount * 2, table.size) ?: return null
-        val colorRecordsEnd = checkedRangeEnd(colorRecordsOffset, colorRecordCount.toLong() * COLOR_RECORD_LENGTH, table.size) ?: return null
-        if (colorRecordsEnd < paletteIndicesEnd) return null
+        checkedRangeEnd(colorRecordsOffset, colorRecordCount.toLong() * COLOR_RECORD_LENGTH, table.size) ?: return null
+        if (colorRecordsOffset < paletteIndicesEnd) return null
         repeat(paletteCount) { paletteIndex ->
             val firstColorRecord = readUInt16(table, CPAL_V0_HEADER_LENGTH + paletteIndex * 2)?.toInt() ?: return null
             if (firstColorRecord > colorRecordCount || entryCount > colorRecordCount - firstColorRecord) return null
