@@ -175,27 +175,47 @@ def parse_job(raw: Mapping[str, object]) -> JobEvidence:
     )
 
 
+def _raw_matches_candidate(
+    raw: object, spec: WorkflowSpec, candidate: Candidate
+) -> bool:
+    """Lenient pre-filter on the raw match fields; never raises.
+
+    Only entries whose raw SHA, ref, workflow name, and event all match the
+    candidate undergo strict parsing and the PR-association check. Every other
+    entry is skipped first, so a broken or PR-associated run on another ref or
+    SHA can never abort the gate while a clean matching run exists. An entry
+    whose match fields are missing or unreadable cannot match and is skipped
+    too; skipping can never produce a green, it only avoids a spurious abort.
+    """
+    if not isinstance(raw, Mapping):
+        return False
+    return (
+        raw.get("head_sha") == candidate.sha
+        and raw.get("head_branch") == candidate.ref_name
+        and raw.get("name") == spec.name
+        and raw.get("event") in ACCEPTED_EVENTS
+    )
+
+
 def select_matching_runs(
-    raw_runs: Iterable[Mapping[str, object]],
+    raw_runs: Iterable[object],
     spec: WorkflowSpec,
     candidate: Candidate,
 ) -> list[RunEvidence]:
-    """Keep only runs that prove verification of the exact candidate SHA and ref."""
+    """Keep only runs that prove verification of the exact candidate SHA and ref.
+
+    Nonmatching entries are skipped before any strict parsing; matching entries
+    must be well formed and must not be PR-associated, else the gate fails closed.
+    """
     selected: list[RunEvidence] = []
     for raw in raw_runs:
-        run = parse_run(raw)
-        if run.event not in ACCEPTED_EVENTS:
+        if not _raw_matches_candidate(raw, spec, candidate):
             continue
+        run = parse_run(raw)
         if run.pull_request_count:
             raise MalformedEvidenceError(
                 f"run {run.run_id} has event {run.event!r} but is associated with a pull request"
             )
-        if run.head_sha != candidate.sha:
-            continue
-        if run.head_branch != candidate.ref_name:
-            continue
-        if run.name != spec.name:
-            continue
         selected.append(run)
     return selected
 
@@ -251,7 +271,7 @@ JobsLoader = Callable[[int], Iterable[Mapping[str, object]]]
 
 def assess_workflow(
     spec: WorkflowSpec,
-    raw_runs: Iterable[Mapping[str, object]],
+    raw_runs: Iterable[object],
     jobs_loader: JobsLoader,
     candidate: Candidate,
 ) -> WorkflowAssessment:

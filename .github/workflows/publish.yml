@@ -14,8 +14,10 @@ permissions:
   contents: read
   actions: read
 
-# Serialize publication per candidate SHA. This bounds concurrent publishers for
-# one candidate; it is not, by itself, an exactly-once remote publication guarantee.
+# Serialize publication per event SHA (github.sha; for an annotated tag this can
+# be the tag object SHA rather than the peeled commit the gate verifies). This
+# bounds concurrent publishers for one candidate event; it is not, by itself, an
+# exactly-once remote publication guarantee.
 concurrency:
   group: publish-candidate-${{ github.sha }}
   cancel-in-progress: false
@@ -44,10 +46,12 @@ jobs:
         id: gate
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          GATE_REPOSITORY: ${{ github.repository }}
+          GATE_CANDIDATE_REF_NAME: ${{ github.ref_name }}
         run: >-
           python3 .github/scripts/check_publish_gate.py
-          --repository "${{ github.repository }}"
-          --candidate-ref-name "${{ github.ref_name }}"
+          --repository "$GATE_REPOSITORY"
+          --candidate-ref-name "$GATE_CANDIDATE_REF_NAME"
           --workflow "341912764:Kalligraphie verification"
           --workflow "365475069:Golden portability"
           --creation-grace-seconds 600

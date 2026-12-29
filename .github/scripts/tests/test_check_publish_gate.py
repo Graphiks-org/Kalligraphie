@@ -195,6 +195,42 @@ class SelectMatchingRunsTest(unittest.TestCase):
         )
         self.assertEqual(1, len(selected))
 
+    def test_a_pr_associated_run_on_another_ref_is_skipped_before_the_fatal_check(self):
+        selected = gate.select_matching_runs(
+            [
+                make_run(id=999, head_branch="other-ref", pull_requests=[{"id": 1}]),
+                make_run(),
+            ],
+            FONT_SPEC,
+            candidate(),
+        )
+        self.assertEqual([52560193600], [run.run_id for run in selected])
+
+    def test_a_malformed_run_on_another_sha_is_skipped_before_strict_parsing(self):
+        selected = gate.select_matching_runs(
+            [
+                make_run(id=998, head_sha=OTHER_SHA, created_at="not-a-date"),
+                make_run(),
+            ],
+            FONT_SPEC,
+            candidate(),
+        )
+        self.assertEqual([52560193600], [run.run_id for run in selected])
+
+    def test_an_entry_whose_match_fields_cannot_be_read_is_skipped(self):
+        selected = gate.select_matching_runs(
+            [make_run(head_sha=None), make_run(head_branch=None), "not-an-object", make_run()],
+            FONT_SPEC,
+            candidate(),
+        )
+        self.assertEqual([52560193600], [run.run_id for run in selected])
+
+    def test_a_malformed_matching_run_still_fails_closed(self):
+        with self.assertRaises(gate.MalformedEvidenceError):
+            gate.select_matching_runs(
+                [make_run(created_at="not-a-date")], FONT_SPEC, candidate()
+            )
+
 
 class LatestRunTest(unittest.TestCase):
     def test_no_runs_means_no_latest_run(self):
@@ -582,9 +618,11 @@ class WaitForVerificationTest(unittest.TestCase):
         self.assertEqual(0.0, clock.now)
 
     def test_malformed_api_data_fails_closed_immediately(self):
+        # The malformation is on a run whose SHA/ref/name/event all match the
+        # candidate: matching evidence must be well formed or the gate fails closed.
         fetcher = FakeFetcher(
             {
-                FONT_SPEC.workflow_id: [[make_run(head_sha=None)]],
+                FONT_SPEC.workflow_id: [[make_run(created_at="not-a-date")]],
                 GOLDEN_SPEC.workflow_id: [[make_golden_run(id=3)]],
             },
             {3: [green_jobs()]},
@@ -593,6 +631,53 @@ class WaitForVerificationTest(unittest.TestCase):
         self.assertEqual("failure", result.decision)
         self.assertEqual(0.0, clock.now)
         self.assertTrue(any("malformed" in reason.lower() for reason in result.reasons))
+
+    def test_a_pr_associated_run_on_another_ref_does_not_abort_a_clean_green_gate(self):
+        fetcher = FakeFetcher(
+            {
+                FONT_SPEC.workflow_id: [
+                    [
+                        make_run(id=999, head_branch="other-ref", pull_requests=[{"id": 1}]),
+                        make_run(),
+                    ]
+                ],
+                GOLDEN_SPEC.workflow_id: [[make_golden_run(id=3)]],
+            },
+            {52560193600: [green_jobs()], 3: [green_jobs()]},
+        )
+        result, clock = run_gate(fetcher)
+        self.assertEqual("success", result.decision)
+        self.assertEqual(0.0, clock.now)
+
+    def test_a_malformed_nonmatching_run_does_not_abort_a_clean_green_gate(self):
+        fetcher = FakeFetcher(
+            {
+                FONT_SPEC.workflow_id: [
+                    [
+                        make_run(id=998, head_sha=OTHER_SHA, created_at="not-a-date"),
+                        make_run(),
+                    ]
+                ],
+                GOLDEN_SPEC.workflow_id: [[make_golden_run(id=3)]],
+            },
+            {52560193600: [green_jobs()], 3: [green_jobs()]},
+        )
+        result, clock = run_gate(fetcher)
+        self.assertEqual("success", result.decision)
+        self.assertEqual(0.0, clock.now)
+
+    def test_a_pr_associated_matching_run_still_fails_closed_immediately(self):
+        fetcher = FakeFetcher(
+            {
+                FONT_SPEC.workflow_id: [[make_run(pull_requests=[{"id": 1}])]],
+                GOLDEN_SPEC.workflow_id: [[make_golden_run(id=3)]],
+            },
+            {3: [green_jobs()]},
+        )
+        result, clock = run_gate(fetcher)
+        self.assertEqual("failure", result.decision)
+        self.assertEqual(0.0, clock.now)
+        self.assertTrue(any("pull request" in reason.lower() for reason in result.reasons))
 
     def test_a_transient_api_error_is_retried(self):
         fetcher = both_green_fetcher()
@@ -825,8 +910,12 @@ class MainTest(unittest.TestCase):
         self.assertFalse(self.output_file.exists())
 
     def test_a_missing_token_fails_closed(self):
+        # Both token variables are blanked so the test does not depend on any
+        # ambient GITHUB_TOKEN or GH_TOKEN in the environment running it.
         with contextlib.redirect_stderr(io.StringIO()):
-            code, _ = self.run_main(self.green_fetcher(), env_extra={"GITHUB_TOKEN": ""})
+            code, _ = self.run_main(
+                self.green_fetcher(), env_extra={"GITHUB_TOKEN": "", "GH_TOKEN": ""}
+            )
         self.assertEqual(1, code)
 
     def test_a_workspace_that_is_not_a_repository_fails_closed(self):
