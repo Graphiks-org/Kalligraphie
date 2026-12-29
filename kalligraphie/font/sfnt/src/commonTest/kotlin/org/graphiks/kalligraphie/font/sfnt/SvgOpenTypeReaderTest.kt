@@ -6,7 +6,10 @@ import org.graphiks.kalligraphie.api.FontError
 import org.graphiks.kalligraphie.api.FontOperationResult
 import org.graphiks.kalligraphie.api.GlyphColor
 import org.graphiks.kalligraphie.api.GlyphId
+import org.graphiks.kalligraphie.api.GlyphPaintAlphaInterpolationMode
 import org.graphiks.kalligraphie.api.GlyphPaintCompositionMode
+import org.graphiks.kalligraphie.api.GlyphPaintExtendMode
+import org.graphiks.kalligraphie.api.GlyphPaintInterpolationSpace
 import org.graphiks.kalligraphie.api.GlyphPaintNode
 import org.graphiks.kalligraphie.api.GlyphPaintNodeKind
 import org.graphiks.kalligraphie.api.GlyphPaintPathCommand
@@ -501,6 +504,69 @@ class SvgOpenTypeReaderTest {
     }
 
     @Test
+    fun schemaFourProfileAcceptsLinearGradient() {
+        val result = SvgOpenTypeReader.read(
+            svgTable(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" id=\"glyph1\">" +
+                    "<defs><linearGradient id=\"g\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\">" +
+                    "<stop offset=\"0\" stop-color=\"#123456\"/>" +
+                    "<stop offset=\"1\" stop-color=\"#abcdef\"/>" +
+                    "</linearGradient></defs>" +
+                    "<rect x=\"0\" y=\"0\" width=\"4\" height=\"5\" fill=\"url(#g)\"/>" +
+                    "</svg>",
+            ),
+            glyphCount = 2,
+            profile = schemaFourGradientProfile(),
+            unitsPerEm = 1000,
+        )
+
+        val data = assertIs<FontOperationResult.Success<SvgOpenTypeData>>(result).value
+        val paint = assertIs<SvgGlyphPaint.Paint>(data.glyphPaint(GlyphId(1))).paint
+        assertTrue(paint.nodes.any { it is GlyphPaintNode.LinearGradient })
+    }
+
+    @Test
+    fun schemaFourProfileAcceptsRadialGradient() {
+        val result = SvgOpenTypeReader.read(
+            svgTable(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" id=\"glyph1\">" +
+                    "<defs><radialGradient id=\"g\" cx=\"0.5\" cy=\"0.5\" r=\"0.5\">" +
+                    "<stop offset=\"0\" stop-color=\"#123456\"/>" +
+                    "<stop offset=\"1\" stop-color=\"#abcdef\"/>" +
+                    "</radialGradient></defs>" +
+                    "<rect x=\"0\" y=\"0\" width=\"4\" height=\"5\" fill=\"url(#g)\"/>" +
+                    "</svg>",
+            ),
+            glyphCount = 2,
+            profile = schemaFourGradientProfile(),
+            unitsPerEm = 1000,
+        )
+
+        val data = assertIs<FontOperationResult.Success<SvgOpenTypeData>>(result).value
+        val paint = assertIs<SvgGlyphPaint.Paint>(data.glyphPaint(GlyphId(1))).paint
+        assertTrue(paint.nodes.any { it is GlyphPaintNode.RadialGradient })
+    }
+
+    @Test
+    fun schemaFourProfileAcceptsClipPath() {
+        val result = SvgOpenTypeReader.read(
+            svgTable(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" id=\"glyph1\">" +
+                    "<defs><clipPath id=\"c\"><rect x=\"0\" y=\"0\" width=\"2\" height=\"2\"/></clipPath></defs>" +
+                    "<rect x=\"0\" y=\"0\" width=\"4\" height=\"5\" fill=\"#112233\" clip-path=\"url(#c)\"/>" +
+                    "</svg>",
+            ),
+            glyphCount = 2,
+            profile = schemaFourGradientProfile(),
+            unitsPerEm = 1000,
+        )
+
+        val data = assertIs<FontOperationResult.Success<SvgOpenTypeData>>(result).value
+        val paint = assertIs<SvgGlyphPaint.Paint>(data.glyphPaint(GlyphId(1))).paint
+        assertTrue(paint.nodes.any { it is GlyphPaintNode.PathClip })
+    }
+
+    @Test
     fun rejectsMalformedStyleAttribute() {
         val result = SvgOpenTypeReader.read(
             svgTable("<svg xmlns=\"http://www.w3.org/2000/svg\" id=\"glyph1\"><path style=\"fill\" d=\"M0 0L1 0Z\"/></svg>"),
@@ -712,6 +778,46 @@ class SvgOpenTypeReaderTest {
             maxCompositeComponents = 1,
         ),
         schemaVersion = 4,
+    )
+
+    /**
+     * Profil schéma 4 acceptant les dégradés et les clip paths — le cas que les checks
+     * `schemaVersion != 3` du reader refusaient avant d'être relâchés en `schemaVersion < 3`.
+     */
+    private fun schemaFourGradientProfile(): PaintGraphProfile = PaintGraphProfile(
+        acceptedNodeKinds = listOf(
+            GlyphPaintNodeKind.PATH,
+            GlyphPaintNodeKind.GROUP,
+            GlyphPaintNodeKind.LINEAR_GRADIENT,
+            GlyphPaintNodeKind.RADIAL_GRADIENT,
+            GlyphPaintNodeKind.PATH_CLIP,
+            GlyphPaintNodeKind.TRANSFORM,
+        ),
+        acceptedCompositionModes = listOf(GlyphPaintCompositionMode.SOURCE_OVER),
+        limits = PaintGraphLimits(
+            maxNodes = 16,
+            maxReferences = 16,
+            maxDepth = 8,
+            maxSourceBytes = 4_096,
+            maxPaths = 4,
+            maxSvgDocuments = 1,
+            maxSvgTransformOperations = 4,
+            maxGradients = 2,
+            maxColorStops = 4,
+            maxTransforms = 4,
+            maxClips = 4,
+        ),
+        outlineProfile = OutlineProfile(
+            maxBytes = 4_096,
+            maxContours = 2,
+            maxPoints = 8,
+            maxCompositeDepth = 1,
+            maxCompositeComponents = 1,
+        ),
+        schemaVersion = 4,
+        acceptedGradientExtendModes = GlyphPaintExtendMode.entries,
+        acceptedGradientInterpolationSpaces = GlyphPaintInterpolationSpace.entries,
+        acceptedGradientAlphaInterpolationModes = GlyphPaintAlphaInterpolationMode.entries,
     )
 
     private fun opacityProfile(
