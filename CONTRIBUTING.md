@@ -212,18 +212,6 @@ This project follows [Semantic Versioning](https://semver.org/).
 SNAPSHOT versions (`1.0.0-SNAPSHOT`) are used during active development.
 Release versions are published via the release workflow (`releaseVersion` property).
 
-### Publication
-
-`Publish to Maven Central` is gated on the existing verification workflows; publishing never triggers a duplicate Gradle or matrix run. The gate job canonicalizes the candidate ref to its commit SHA and accepts only `Kalligraphie verification` and `Golden portability` runs matching that exact SHA and ref with event `push` or `workflow_dispatch`; every doubt (absent, pending past deadline, failed, cancelled, skipped, wrong SHA/ref, ambiguous data) fails closed and nothing publishes.
-
-- **Tag release (automatic) — UNVERIFIED, validate before relying on it.** Pushing a `v*` tag runs both verification workflows once each — path filters are not evaluated for tag pushes — and the publish gate waits for runs matching the exact canonical commit SHA and ref before the release job publishes. This flow has **not** been verified end to end: the repository has no tags, so what `head_sha`/`head_branch` a tag-push run actually reports has never been observed — especially for an annotated tag, whose tag object SHA differs from the peeled commit SHA the gate canonicalizes to. The uncertainty fails closed (no exactly-matching run means nothing publishes), but the first real `v*` tag, especially an annotated one, must be inspected to confirm run `head_sha`/`head_branch` correlation before automatic release is relied upon.
-- **Master snapshot (automatic).** A `master` push runs the path-filtered verification workflows, and the gate waits for the runs of the exact commit SHA on the `master` ref. When the push touches no filtered path, no required run exists and the gate fails closed.
-- **Manual snapshot.** For a master commit whose path filters produced no required run: dispatch `Kalligraphie verification` and `Golden portability` on the exact ref, wait until both complete green, then dispatch `Publish to Maven Central` on the same ref. The gate discovers those manual runs by exact SHA and ref.
-- **Deadline exceeded.** If the gate's 80-minute overall deadline expires while runs are still pending, it fails closed; once those runs are green, re-dispatch `Publish to Maven Central` on the same ref — the gate then finds the green runs immediately.
-- **Workflow IDs.** The gate matches the numeric workflow IDs `341912764` (`Kalligraphie verification`) and `365475069` (`Golden portability`) hardcoded in `publish.yml`. If a verification workflow is deleted and recreated, its ID changes: update these arguments, since the run-name check fails closed on a stale ID rather than accepting wrong evidence.
-
-Publication is serialized per event SHA (`github.sha`, which for an annotated tag can be the tag object SHA rather than the peeled commit) via `concurrency` with no cancel-in-progress; this alone does not guarantee exactly-once remote publication.
-
 ## License
 
 By contributing, you agree that your contributions will be licensed under the MIT License.

@@ -27,9 +27,6 @@ on:
       - '.github/workflows/golden-portability.yml'
   push:
     branches: [master]
-    # Path filters are not evaluated for tag pushes, so a v* tag runs this matrix
-    # once while the master path filters below keep their exact meaning.
-    tags: ['v*']
     paths:
       - 'kalligraphie/**'
       - 'buildSrc/**'
