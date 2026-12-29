@@ -14,6 +14,9 @@ on:
       - '.github/workflows/font-tests.yml'
   push:
     branches: [master]
+    # Path filters are not evaluated for tag pushes, so a v* tag runs this matrix
+    # once while the master path filters below keep their exact meaning.
+    tags: ['v*']
     paths:
       - 'kalligraphie/**'
       - 'buildSrc/**'
@@ -24,6 +27,7 @@ on:
       - 'kotlin-js-store/**'
       - 'docs/docs/generated/**'
       - '.github/workflows/font-tests.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read

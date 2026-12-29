@@ -10,12 +10,68 @@ on:
         description: 'Override version (e.g. 2.0.0-SNAPSHOT). Default: 1.0.0-SNAPSHOT'
         required: false
 
+permissions:
+  contents: read
+  actions: read
+
+# Serialize publication per candidate SHA. This bounds concurrent publishers for
+# one candidate; it is not, by itself, an exactly-once remote publication guarantee.
+concurrency:
+  group: publish-candidate-${{ github.sha }}
+  cancel-in-progress: false
+
 jobs:
+  gate:
+    name: Gate on existing verification runs
+    # No Java/Gradle/Android setup here: the gate only canonicalizes the candidate
+    # ref and reads the existing Actions runs of the required verification workflows.
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    outputs:
+      verified_sha: ${{ steps.gate.outputs.verified_sha }}
+    steps:
+      - name: Check out the candidate ref
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.ref }}
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Run the gate script unit tests
+        run: python3 -m unittest discover -s .github/scripts/tests -v
+      - name: Verify the existing runs of the exact candidate SHA and ref
+        id: gate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: >-
+          python3 .github/scripts/check_publish_gate.py
+          --repository "${{ github.repository }}"
+          --candidate-ref-name "${{ github.ref_name }}"
+          --workflow "341912764:Kalligraphie verification"
+          --workflow "365475069:Golden portability"
+          --creation-grace-seconds 600
+          --overall-deadline-seconds 4800
+          --poll-interval-seconds 30
+
   snapshot:
-    if: github.event_name == 'push' && github.ref_name == 'master' || github.event_name == 'workflow_dispatch'
+    if: (github.event_name == 'push' && github.ref_name == 'master') || github.event_name == 'workflow_dispatch'
+    needs: gate
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v5
+      - name: Check out the verified candidate
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.gate.outputs.verified_sha }}
+      - name: Assert the checked-out commit is the verified candidate
+        env:
+          VERIFIED_SHA: ${{ needs.gate.outputs.verified_sha }}
+        run: |
+          actual="$(git rev-parse HEAD)"
+          if [ "$actual" != "$VERIFIED_SHA" ]; then
+            echo "checked-out SHA $actual does not match the verified candidate $VERIFIED_SHA" >&2
+            exit 1
+          fi
       - uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
@@ -38,10 +94,23 @@ jobs:
           ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_PASSWORD }}
 
   release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+    needs: gate
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v5
+      - name: Check out the verified candidate
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.gate.outputs.verified_sha }}
+      - name: Assert the checked-out commit is the verified candidate
+        env:
+          VERIFIED_SHA: ${{ needs.gate.outputs.verified_sha }}
+        run: |
+          actual="$(git rev-parse HEAD)"
+          if [ "$actual" != "$VERIFIED_SHA" ]; then
+            echo "checked-out SHA $actual does not match the verified candidate $VERIFIED_SHA" >&2
+            exit 1
+          fi
       - uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
@@ -52,7 +121,7 @@ jobs:
       - name: Grant execute permission
         run: chmod +x gradlew
       - name: Extract version from tag
-        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> $GITHUB_ENV
+        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
       - name: Publish release
         run: ./gradlew publishToMavenCentral --no-configuration-cache --no-daemon --stacktrace -PreleaseVersion="${VERSION}"
         env:
