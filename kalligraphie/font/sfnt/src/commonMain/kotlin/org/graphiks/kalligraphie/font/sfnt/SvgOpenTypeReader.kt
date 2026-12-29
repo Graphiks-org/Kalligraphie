@@ -408,6 +408,7 @@ public object SvgDocumentReader {
         palette: List<GlyphColor> = emptyList(),
         foreground: GlyphColor = GlyphColor(0, 0, 0),
     ): FontOperationResult<GlyphPaintIR?> {
+        standaloneByteBudgetFailure(document.encodeToByteArray().size, profile)?.let { return it }
         val transformBudget = SvgTransformBudget(profile.limits.maxSvgTransformOperations)
         val parser = SvgDocumentParser(
             profile = profile,
@@ -444,6 +445,7 @@ public object SvgDocumentReader {
         palette: List<GlyphColor> = emptyList(),
         foreground: GlyphColor = GlyphColor(0, 0, 0),
     ): FontOperationResult<GlyphPaintIR?> {
+        standaloneByteBudgetFailure(document.size, profile)?.let { return it }
         val text = try {
             document.decodeToString(throwOnInvalidSequence = true)
         } catch (_: CharacterCodingException) {
@@ -452,6 +454,20 @@ public object SvgDocumentReader {
         return read(text, profile, unitsPerEm, palette, foreground)
     }
 }
+
+/**
+ * The typed limit failure of a standalone document of [byteCount] UTF-8 bytes against the byte budgets of
+ * [profile], or `null` when every budget holds. A standalone document is one raw UTF-8 document, so its
+ * source bytes are its decoded bytes and its decoded total. The budgets are enforced here, before any
+ * preprocessing or parsing, as the OpenType route enforces them on the table and on each document.
+ */
+private fun standaloneByteBudgetFailure(byteCount: Int, profile: PaintGraphProfile): FontOperationResult.Failure? =
+    when {
+        byteCount > profile.limits.maxSourceBytes -> limit("SVG source-byte limit exceeded.")
+        byteCount > profile.limits.maxSvgDecodedDocumentBytes -> limit("SVG decoded document-byte limit exceeded.")
+        byteCount > profile.limits.maxSvgTotalDecodedBytes -> limit("SVG decoded document-byte limit exceeded.")
+        else -> null
+    }
 
 internal data class SvgOpenTypeDocumentRecord(
     val firstGlyphId: Int,

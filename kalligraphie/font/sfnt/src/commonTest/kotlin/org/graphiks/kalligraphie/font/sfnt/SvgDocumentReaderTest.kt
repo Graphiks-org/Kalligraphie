@@ -292,6 +292,129 @@ class SvgDocumentReaderTest {
         assertTrue(paint != null, "Expected a paint graph, got null")
     }
 
+    @Test
+    fun enforcesTheSourceByteBudgetOnBothRoutes() {
+        val document = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><path fill=\"#112233\" d=\"M0 0L10 0Z\"/></svg>"
+        val byteCount = document.encodeToByteArray().size
+
+        // The exact size remains valid; one byte over fails, on the String and the ByteArray route alike.
+        assertByteBudgetAccepted(document, profile(maxSourceBytes = byteCount))
+        assertByteBudgetRejected(document, profile(maxSourceBytes = byteCount - 1), "SVG source-byte limit exceeded.")
+    }
+
+    @Test
+    fun enforcesTheDecodedDocumentByteBudgetOnBothRoutes() {
+        val document = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><path fill=\"#112233\" d=\"M0 0L10 0Z\"/></svg>"
+        val byteCount = document.encodeToByteArray().size
+
+        assertByteBudgetAccepted(document, profile(maxSvgDecodedDocumentBytes = byteCount))
+        assertByteBudgetRejected(
+            document,
+            profile(maxSvgDecodedDocumentBytes = byteCount - 1),
+            "SVG decoded document-byte limit exceeded.",
+        )
+    }
+
+    @Test
+    fun enforcesTheTotalDecodedByteBudgetOnBothRoutes() {
+        val document = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><path fill=\"#112233\" d=\"M0 0L10 0Z\"/></svg>"
+        val byteCount = document.encodeToByteArray().size
+
+        assertByteBudgetAccepted(document, profile(maxSvgTotalDecodedBytes = byteCount))
+        assertByteBudgetRejected(
+            document,
+            profile(maxSvgTotalDecodedBytes = byteCount - 1),
+            "SVG decoded document-byte limit exceeded.",
+        )
+    }
+
+    @Test
+    fun countsUtf8BytesRatherThanCharacters() {
+        // The bulk of the document is a non-ASCII comment: a hundred two-byte characters.
+        val document = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\">" +
+            "<!-- " + "é".repeat(100) + " -->" +
+            "<path fill=\"#112233\" d=\"M0 0L10 0Z\"/></svg>"
+        val charCount = document.length
+        val byteCount = document.encodeToByteArray().size
+        assertTrue(byteCount > charCount, "Expected the UTF-8 form to outweigh the character count")
+
+        // A character count would fit this budget; the UTF-8 bytes do not.
+        assertByteBudgetRejected(document, profile(maxSourceBytes = charCount), "SVG source-byte limit exceeded.")
+        assertByteBudgetAccepted(document, profile(maxSourceBytes = byteCount))
+    }
+
+    @Test
+    fun enforcesTheByteBudgetBeforeCommentStripping() {
+        // The overage lives entirely inside a comment the preprocessing strips.
+        val comment = "<!-- " + "x".repeat(200) + " -->"
+        val document = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\">" +
+            comment +
+            "<path fill=\"#112233\" d=\"M0 0L10 0Z\"/></svg>"
+        val byteCount = document.encodeToByteArray().size
+        val strippedByteCount = byteCount - comment.length
+
+        // The stripped document would fit this budget exactly; the raw source does not.
+        assertByteBudgetRejected(document, profile(maxSourceBytes = strippedByteCount), "SVG source-byte limit exceeded.")
+        assertByteBudgetAccepted(document, profile(maxSourceBytes = byteCount))
+    }
+
+    @Test
+    fun rejectsTheReported1129ByteDocumentAtATightBudget() {
+        // The reported reproduction: a 1129-byte document against budgets of 128 returned SUCCESS nodes=2.
+        val document = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\">" +
+            " ".repeat(1024) +
+            "<path fill=\"#112233\" d=\"M0 0L10 0Z\"/></svg>"
+        assertEquals(1129, document.encodeToByteArray().size)
+
+        assertByteBudgetRejected(
+            document,
+            profile(maxSourceBytes = 128, maxSvgDecodedDocumentBytes = 128, maxSvgTotalDecodedBytes = 128),
+            "SVG source-byte limit exceeded.",
+        )
+        // The same document is otherwise valid: a generous profile reads it.
+        assertByteBudgetAccepted(document, profile())
+    }
+
+    @Test
+    fun checksTheByteArrayBudgetBeforeUtf8Decoding() {
+        // Invalid UTF-8 over the budget is a limit failure, not invalid data: the bytes are counted first.
+        val bytes = byteArrayOf(0xFF.toByte(), 0xFE.toByte(), 0xFD.toByte())
+        val overBudget = assertIs<FontOperationResult.Failure>(
+            SvgDocumentReader.read(bytes, profile = profile(maxSourceBytes = 2), unitsPerEm = 1000),
+        )
+        assertIs<FontError.ResourceLimitExceeded>(overBudget.error)
+
+        // At the exact size the bytes pass the budget and stay the typed invalid-UTF-8 failure.
+        val atBudget = assertIs<FontOperationResult.Failure>(
+            SvgDocumentReader.read(bytes, profile = profile(maxSourceBytes = 3), unitsPerEm = 1000),
+        )
+        assertEquals("font.svg.invalid-utf8", assertIs<FontError.FontDataFailure>(atBudget.error).code)
+    }
+
+    /** Reads [document] through both standalone routes and asserts the typed limit failure [expectedMessage]. */
+    private fun assertByteBudgetRejected(document: String, profile: PaintGraphProfile, expectedMessage: String) {
+        val stringFailure = assertIs<FontOperationResult.Failure>(
+            SvgDocumentReader.read(document, profile = profile, unitsPerEm = 1000),
+        )
+        assertEquals(expectedMessage, assertIs<FontError.ResourceLimitExceeded>(stringFailure.error).message)
+        val bytesFailure = assertIs<FontOperationResult.Failure>(
+            SvgDocumentReader.read(document.encodeToByteArray(), profile = profile, unitsPerEm = 1000),
+        )
+        assertEquals(expectedMessage, assertIs<FontError.ResourceLimitExceeded>(bytesFailure.error).message)
+    }
+
+    /** Reads [document] through both standalone routes and asserts a paint graph. */
+    private fun assertByteBudgetAccepted(document: String, profile: PaintGraphProfile) {
+        val stringPaint = assertIs<FontOperationResult.Success<GlyphPaintIR?>>(
+            SvgDocumentReader.read(document, profile = profile, unitsPerEm = 1000),
+        ).value
+        assertTrue(stringPaint != null, "Expected a paint graph from the String route, got null")
+        val bytesPaint = assertIs<FontOperationResult.Success<GlyphPaintIR?>>(
+            SvgDocumentReader.read(document.encodeToByteArray(), profile = profile, unitsPerEm = 1000),
+        ).value
+        assertTrue(bytesPaint != null, "Expected a paint graph from the ByteArray route, got null")
+    }
+
     /** The painted node below the optional viewBox placement Transform. */
     private fun GlyphPaintIR.paintNode(): GlyphPaintNode {
         var node = nodes[rootNode]
@@ -301,7 +424,13 @@ class SvgDocumentReaderTest {
         return node
     }
 
-    private fun profile(): PaintGraphProfile = PaintGraphProfile(
+    private fun profile(
+        maxNodes: Int = 64,
+        maxPaths: Int = 32,
+        maxSourceBytes: Int = 65_536,
+        maxSvgDecodedDocumentBytes: Int = 65_536,
+        maxSvgTotalDecodedBytes: Int = 65_536,
+    ): PaintGraphProfile = PaintGraphProfile(
         acceptedNodeKinds = listOf(
             GlyphPaintNodeKind.PATH,
             GlyphPaintNodeKind.GROUP,
@@ -311,13 +440,15 @@ class SvgDocumentReaderTest {
         ),
         acceptedCompositionModes = listOf(GlyphPaintCompositionMode.SOURCE_OVER),
         limits = PaintGraphLimits(
-            maxNodes = 64,
+            maxNodes = maxNodes,
             maxReferences = 64,
             maxDepth = 16,
-            maxSourceBytes = 65_536,
-            maxPaths = 32,
+            maxSourceBytes = maxSourceBytes,
+            maxPaths = maxPaths,
             maxSvgDocuments = 1,
             maxSvgTransformOperations = 64,
+            maxSvgDecodedDocumentBytes = maxSvgDecodedDocumentBytes,
+            maxSvgTotalDecodedBytes = maxSvgTotalDecodedBytes,
             maxTransforms = 8,
             maxClips = 8,
         ),
