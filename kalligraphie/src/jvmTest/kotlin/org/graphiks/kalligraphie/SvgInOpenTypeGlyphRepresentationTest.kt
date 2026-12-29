@@ -5347,6 +5347,96 @@ class SvgInOpenTypeGlyphRepresentationTest {
         assertIs<FontError.UnsupportedRepresentationProfile>(acquireSvgFailure(document, paintProfile()))
     }
 
+    @Test
+    fun routesASchemaFourProfileToTheSvgRouteAndEmitsStrokePaths() {
+        val stroked = """
+            <svg xmlns="http://www.w3.org/2000/svg" id="glyph1" viewBox="0 1000 1000 1000">
+              <path d="M100 570 L300 570 L300 1000 Z" fill="none" stroke="#102030" stroke-width="20"/>
+            </svg>
+        """.trimIndent()
+        val font = sfntWithReplacedTable(fixtureBytes(), "SVG ", svgTableOf(listOf(1 to stroked)))
+        val catalog = success(
+            Kalligraphie.embedded(font, FontSourceProvenance("Twemoji fixture with a stroked SVG document")),
+        )
+        val requirements = FontAccessRequirementsSnapshot.renderable(listOf(strokeProfile()))
+        val face = success(catalog.resolveFace(catalog.faces.single().id, requirements))
+        val instance = success(face.instantiate(FontInstanceDescriptor(LayoutUnit(16f))))
+        val resolver = success(catalog.openAssetResolver())
+        try {
+            val asset = success(instance.acquireRenderAsset(resolver, FontRenderVariantKey.default, requirements))
+            try {
+                val paint = assertIs<GlyphRepresentation.Paint>(success(asset.resolveGlyph(FontGlyphRequest(GlyphId(1))))).paint
+                assertEquals(GlyphPaintOrigin.SVG, paint.origin)
+                assertEquals(4, paint.schemaVersion)
+                val stroke = paint.nodes.filterIsInstance<GlyphPaintNode.StrokePath>().single()
+                assertEquals(GlyphColor(0x10, 0x20, 0x30), stroke.color)
+                assertTrue(stroke.width > 0.0)
+            } finally {
+                asset.close()
+            }
+        } finally {
+            resolver.close()
+        }
+    }
+
+    @Test
+    fun refusesASchemaFourProfileThatDoesNotAcceptStrokePathsThroughTheEmbeddedRoute() {
+        val stroked = """
+            <svg xmlns="http://www.w3.org/2000/svg" id="glyph1" viewBox="0 1000 1000 1000">
+              <path d="M100 570 L300 570 L300 1000 Z" fill="none" stroke="#102030" stroke-width="20"/>
+            </svg>
+        """.trimIndent()
+        val font = sfntWithReplacedTable(fixtureBytes(), "SVG ", svgTableOf(listOf(1 to stroked)))
+        val catalog = success(
+            Kalligraphie.embedded(font, FontSourceProvenance("Twemoji fixture with a stroked SVG document")),
+        )
+        val requirements = FontAccessRequirementsSnapshot.renderable(listOf(strokeProfile(acceptStroke = false)))
+        val face = success(catalog.resolveFace(catalog.faces.single().id, requirements))
+        val instance = success(face.instantiate(FontInstanceDescriptor(LayoutUnit(16f))))
+        val resolver = success(catalog.openAssetResolver())
+        try {
+            val failure = assertIs<FontOperationResult.Failure>(
+                instance.acquireRenderAsset(resolver, FontRenderVariantKey.default, requirements),
+            )
+            // The refusal must come from the reader's StrokePath gate, not from the profile filter:
+            // without the schema-4 dispatch the message would be about no supported profile at all.
+            assertTrue(failure.toString().contains("stroke"), "attendu le refus StrokePath du reader : $failure")
+        } finally {
+            resolver.close()
+        }
+    }
+
+    /** Schema 4 profile for the SVG route only: no COLR reader accepts schema 4. */
+    private fun strokeProfile(acceptStroke: Boolean = true): PaintGraphProfile = PaintGraphProfile(
+        schemaVersion = 4,
+        acceptedNodeKinds = buildList {
+            add(GlyphPaintNodeKind.PATH)
+            add(GlyphPaintNodeKind.GROUP)
+            add(GlyphPaintNodeKind.TRANSFORM)
+            if (acceptStroke) add(GlyphPaintNodeKind.STROKE_PATH)
+        },
+        acceptedCompositionModes = listOf(org.graphiks.kalligraphie.api.GlyphPaintCompositionMode.SOURCE_OVER),
+        limits = PaintGraphLimits(
+            maxNodes = 8,
+            maxReferences = 4,
+            maxDepth = 2,
+            maxSourceBytes = 16 * 1024,
+            maxPaths = 4,
+            maxPaintVisits = 8,
+            maxSvgTransformOperations = 4_096,
+            maxTransforms = 2,
+        ),
+        outlineProfile = OutlineProfile(
+            maxBytes = 16 * 1024,
+            maxContours = 8,
+            maxPoints = 64,
+            maxCompositeDepth = 1,
+            maxCompositeComponents = 1,
+        ),
+        acceptedGradientInterpolationSpaces = GlyphPaintInterpolationSpace.entries,
+        acceptedGradientAlphaInterpolationModes = GlyphPaintAlphaInterpolationMode.entries,
+    )
+
     private fun paintProfile(
         maxSourceBytes: Int = 16 * 1024,
         maxPaintVisits: Int = 4,
