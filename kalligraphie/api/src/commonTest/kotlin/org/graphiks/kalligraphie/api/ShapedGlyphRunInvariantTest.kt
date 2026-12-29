@@ -1,6 +1,7 @@
 package org.graphiks.kalligraphie.api
 
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
 class ShapedGlyphRunInvariantTest {
@@ -37,11 +38,110 @@ class ShapedGlyphRunInvariantTest {
         }
     }
 
+    @Test
+    fun rejectsNonAsciiLanguageTags() {
+        listOf("fr-é", "ar-١٢", "ja-日本語").forEach { language ->
+            val exception = assertFailsWith<IllegalArgumentException>(
+                message = "Expected language tag '$language' to be rejected",
+            ) {
+                shapedRunWithLanguage(language)
+            }
+
+            assertEquals("Shaped run language has invalid basic tag syntax.", exception.message)
+        }
+    }
+
+    @Test
+    fun acceptsAsciiLanguageTags() {
+        listOf("en", "en-US", "zh-Hant", "x-private").forEach { language ->
+            assertEquals(language, shapedRunWithLanguage(language).language)
+        }
+    }
+
+    @Test
+    fun rejectsStructurallyInvalidLanguageTags() {
+        listOf("", "-en", "en-", "en--US").forEach { language ->
+            val exception = assertFailsWith<IllegalArgumentException>(
+                message = "Expected language tag '$language' to be rejected",
+            ) {
+                shapedRunWithLanguage(language)
+            }
+
+            assertEquals("Shaped run language has invalid basic tag syntax.", exception.message)
+        }
+    }
+
+    @Test
+    fun shapingRequestRejectsANonAsciiLanguageTag() {
+        val snapshot = snapshotOf("ab")
+
+        val exception = assertFailsWith<IllegalArgumentException> {
+            shapingRequest(snapshot, language = "fr-é")
+        }
+
+        assertEquals(
+            "Language must use non-empty ASCII alphanumeric subtags separated by single hyphens.",
+            exception.message,
+        )
+    }
+
+    @Test
+    fun shapingRequestAcceptsAnAsciiLanguageTag() {
+        val snapshot = snapshotOf("ab")
+
+        val request = shapingRequest(snapshot, language = "en-US")
+
+        assertEquals("en-US", request.language)
+    }
+
+    private fun shapedRunWithLanguage(language: String): ShapedGlyphRun {
+        val snapshot = snapshotOf("ab")
+        return shapedRun(
+            snapshot = snapshot,
+            clusters = listOf(
+                cluster(snapshot, ShaperClusterToken(0), 0, 1),
+                cluster(snapshot, ShaperClusterToken(1), 1, 2),
+            ),
+            glyphs = listOf(glyph(ShaperClusterToken(0)), glyph(ShaperClusterToken(1))),
+            language = language,
+        )
+    }
+
+    private fun shapingRequest(snapshot: TextSnapshot, language: String): ShapingRequest {
+        val fontKey = FontInstanceKey(
+            face = FontFaceId(FontSourceId.Opaque("test", "one", "face"), 0),
+            interpretation = FontDataInterpretationVersion("test", "one"),
+            layoutSize = LayoutUnit(1f),
+        )
+        return ShapingRequest(
+            snapshot = snapshot,
+            itemRange = snapshot.range,
+            contextRange = snapshot.range,
+            font = object : FontInstance {
+                override val key: FontInstanceKey = fontKey
+            },
+            direction = ShapingDirection.LEFT_TO_RIGHT,
+            script = OpenTypeScript("Latn"),
+            language = language,
+            bidiLevel = 0,
+            bot = true,
+            eot = true,
+            featurePolicy = ShapingFeaturePolicy(
+                policyId = "test",
+                version = "one",
+                application = ShapingFeaturePolicyApplication.PINNED_BACKEND_DEFAULTS,
+            ),
+            features = emptyList(),
+            graphemeClusters = snapshot.scalarRanges(snapshot.range),
+        )
+    }
+
     private fun shapedRun(
         snapshot: TextSnapshot,
         clusters: List<ShaperCluster>,
         glyphs: List<ShapedGlyph>,
         caretFacts: List<GdefLigatureCaretFact> = emptyList(),
+        language: String = "en",
     ): ShapedGlyphRun =
         ShapedGlyphRun(
             range = snapshot.range,
@@ -75,7 +175,7 @@ class ShapedGlyphRunInvariantTest {
             ),
             direction = ShapingDirection.LEFT_TO_RIGHT,
             script = OpenTypeScript("Latn"),
-            language = "en",
+            language = language,
             bidiLevel = 0,
             bot = true,
             eot = true,
