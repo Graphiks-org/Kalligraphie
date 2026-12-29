@@ -704,7 +704,7 @@ public class FlowChain(
         require(
             fragmentationCommitment == null ||
                 fragmentationCommitment.regionIndex == regionIndex &&
-                fragmentationCommitment.regionIdentity == regions[regionIndex].identity
+                fragmentationCommitment.regionIdentity == regions.getOrNull(regionIndex)?.identity
         ) {
             "A fragmentation commitment must belong to the continuation region."
         }

@@ -814,8 +814,8 @@ private class InstancedInkBoundsCache(private val capacity: Int) {
             next.remove(key)
             next[key] = bounds
             while (next.size > capacity) {
-                val eldest = next.entries.iterator()
-                if (eldest.hasNext()) { eldest.next(); eldest.remove() } else break
+                val eldestKey = next.keys.firstOrNull() ?: break
+                next.remove(eldestKey)
             }
             if (entries.compareAndSet(current, next)) return
         }

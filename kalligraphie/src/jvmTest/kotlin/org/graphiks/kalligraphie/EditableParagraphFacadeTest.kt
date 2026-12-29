@@ -627,6 +627,66 @@ class EditableParagraphFacadeTest {
     }
 
     @Test
+    fun lambdaSeamPreservesPreparationLimitFailureInsteadOfReportingCancellation() {
+        val fixture = multiFaceFixture("fi")
+        val backend = assertIs<FontOperationResult.Success<ShapingBackend>>(
+            HarfBuzzShapingBackend.open(),
+        ).value
+        var lambdaInvocations = 0
+        try {
+            val result = EditableParagraphFacade.layoutBorrowing(
+                request = request(
+                    fixture = fixture,
+                    constraints = constraints(width = 1_400f, top = 50f, height = 1_200f),
+                    operationProfile = EditorOperationProfile(maxAnalyzedScalars = 1),
+                ),
+                backend = backend,
+                paragraphLayout = { _, _ ->
+                    lambdaInvocations += 1
+                    ParagraphLayoutResult.Cancelled()
+                },
+            )
+
+            val failure = assertIs<ParagraphLayoutResult.Failure>(result)
+            val exceeded = assertIs<ParagraphLayoutError.OperationLimitExceeded>(failure.error).limit
+            assertEquals(EditorOperationLimitKind.ANALYZED_SCALARS, exceeded.kind)
+            assertEquals(1L, exceeded.maximum)
+            assertEquals(2L, exceeded.observed)
+            assertEquals(0, lambdaInvocations)
+        } finally {
+            assertIs<FontOperationResult.Success<Unit>>(backend.close())
+        }
+    }
+
+    @Test
+    fun lambdaSeamReportsPreCancelledTokenAsCancellation() {
+        val fixture = multiFaceFixture("fi")
+        val backend = assertIs<FontOperationResult.Success<ShapingBackend>>(
+            HarfBuzzShapingBackend.open(),
+        ).value
+        var lambdaInvocations = 0
+        try {
+            val result = EditableParagraphFacade.layoutBorrowing(
+                request = request(
+                    fixture = fixture,
+                    constraints = constraints(width = 1_400f, top = 50f, height = 1_200f),
+                    cancellationToken = CancellationToken.cancelled,
+                ),
+                backend = backend,
+                paragraphLayout = { _, _ ->
+                    lambdaInvocations += 1
+                    ParagraphLayoutResult.Cancelled()
+                },
+            )
+
+            assertIs<ParagraphLayoutResult.Cancelled>(result)
+            assertEquals(0, lambdaInvocations)
+        } finally {
+            assertIs<FontOperationResult.Success<Unit>>(backend.close())
+        }
+    }
+
+    @Test
     fun facadeRequestFeaturesAreAnImmutableDefensiveSnapshot() {
         val fixture = multiFaceFixture("fi")
         val supplied = mutableListOf(OpenTypeFeature("kern", 1), OpenTypeFeature("liga", 0))

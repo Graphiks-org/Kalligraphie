@@ -4,6 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 
@@ -158,6 +159,142 @@ class IncrementalLayoutContractsTest {
 
         assertEquals(listOf(range(source, 1, 2)), rangeChange.sourceRanges)
         assertEquals(listOf(range(target, 1, 3)), rangeChange.targetRanges)
+    }
+
+    @Test
+    fun replacementEndBoundaryFollowedByAnInsertionMapsPastItOnlyAfterTheInsertion() {
+        val fixture = replacementThenInsertionFixture()
+
+        assertEquals(
+            fixture.target.textIndexAtScalarBoundary(6),
+            fixture.changeSet.mapSourceBoundaryToTarget(
+                fixture.source.textIndexAtScalarBoundary(5),
+                fixture.target,
+                afterInsertion = true,
+            ),
+        )
+        assertEquals(
+            fixture.target.textIndexAtScalarBoundary(4),
+            fixture.changeSet.mapSourceBoundaryToTarget(
+                fixture.source.textIndexAtScalarBoundary(5),
+                fixture.target,
+                afterInsertion = false,
+            ),
+        )
+    }
+
+    @Test
+    fun unchangedRangeAfterAReplacementEndInsertionExcludesTheInsertedScalars() {
+        val fixture = replacementThenInsertionFixture()
+
+        val mapped = assertNotNull(
+            fixture.changeSet.mapUnchangedSourceRangeToTarget(range(fixture.source, 5, 8), fixture.target),
+        )
+
+        assertEquals(range(fixture.target, 6, 9), mapped)
+        assertEquals("fgh".map(Char::code), scalarsBetween(fixture.target, mapped))
+    }
+
+    @Test
+    fun emptyRangeAtAReplacementEndInsertionMapsToOneBoundaryBeforeTheInsertion() {
+        val fixture = replacementThenInsertionFixture()
+
+        val mapped = fixture.changeSet.mapUnchangedSourceRangeToTarget(range(fixture.source, 5, 5), fixture.target)
+
+        assertEquals(range(fixture.target, 4, 4), mapped)
+    }
+
+    @Test
+    fun leadingUnchangedRangeBeforeAReplacementMapsWithoutTheReplacement() {
+        val fixture = replacementThenInsertionFixture()
+
+        val mapped = assertNotNull(
+            fixture.changeSet.mapUnchangedSourceRangeToTarget(range(fixture.source, 0, 2), fixture.target),
+        )
+
+        assertEquals(range(fixture.target, 0, 2), mapped)
+        assertEquals("ab".map(Char::code), scalarsBetween(fixture.target, mapped))
+    }
+
+    @Test
+    fun unchangedRangeIntersectingAnEditIsNotMappable() {
+        val fixture = replacementThenInsertionFixture()
+
+        assertNull(fixture.changeSet.mapUnchangedSourceRangeToTarget(range(fixture.source, 0, 5), fixture.target))
+        assertNull(fixture.changeSet.mapUnchangedSourceRangeToTarget(range(fixture.source, 3, 6), fixture.target))
+    }
+
+    @Test
+    fun changeSetBoundaryMappingCoversLeadingInteriorAndTrailingBoundaries() {
+        val fixture = replacementThenInsertionFixture()
+
+        listOf(true, false).forEach { afterInsertion ->
+            assertEquals(
+                fixture.target.textIndexAtScalarBoundary(0),
+                fixture.changeSet.mapSourceBoundaryToTarget(
+                    fixture.source.textIndexAtScalarBoundary(0),
+                    fixture.target,
+                    afterInsertion,
+                ),
+            )
+            assertEquals(
+                fixture.target.textIndexAtScalarBoundary(2),
+                fixture.changeSet.mapSourceBoundaryToTarget(
+                    fixture.source.textIndexAtScalarBoundary(2),
+                    fixture.target,
+                    afterInsertion,
+                ),
+            )
+            assertEquals(
+                fixture.target.textIndexAtScalarBoundary(9),
+                fixture.changeSet.mapSourceBoundaryToTarget(
+                    fixture.source.textIndexAtScalarBoundary(8),
+                    fixture.target,
+                    afterInsertion,
+                ),
+            )
+        }
+        assertNull(
+            fixture.changeSet.mapSourceBoundaryToTarget(
+                fixture.source.textIndexAtScalarBoundary(3),
+                fixture.target,
+                afterInsertion = true,
+            ),
+        )
+        assertNull(
+            fixture.changeSet.mapSourceBoundaryToTarget(
+                fixture.source.textIndexAtScalarBoundary(4),
+                fixture.target,
+                afterInsertion = false,
+            ),
+        )
+    }
+
+    @Test
+    fun pureInsertionChangeSetMapsEmptyLeadingAndTrailingRanges() {
+        val source = decode("abcd")
+        val target = decode("abXYcd")
+        val changeSet = assertIs<LayoutContractResult.Success<TextChangeSet>>(
+            TextChangeSet.create(
+                source,
+                target,
+                listOf(TextChange(range(source, 2, 2), range(target, 2, 4))),
+            ),
+        ).value
+
+        assertEquals(range(target, 2, 2), changeSet.mapUnchangedSourceRangeToTarget(range(source, 2, 2), target))
+        assertEquals(range(target, 0, 2), changeSet.mapUnchangedSourceRangeToTarget(range(source, 0, 2), target))
+        val trailing = assertNotNull(changeSet.mapUnchangedSourceRangeToTarget(range(source, 2, 4), target))
+        assertEquals(range(target, 4, 6), trailing)
+        assertEquals("cd".map(Char::code), scalarsBetween(target, trailing))
+        assertEquals(
+            target.textIndexAtScalarBoundary(4),
+            changeSet.mapSourceBoundaryToTarget(source.textIndexAtScalarBoundary(2), target, afterInsertion = true),
+        )
+        assertEquals(
+            target.textIndexAtScalarBoundary(2),
+            changeSet.mapSourceBoundaryToTarget(source.textIndexAtScalarBoundary(2), target, afterInsertion = false),
+        )
     }
 
     @Test
@@ -510,6 +647,34 @@ class IncrementalLayoutContractsTest {
                 ),
             )
         }
+    }
+
+    private class ChangeSetFixture(
+        val source: TextSnapshot,
+        val target: TextSnapshot,
+        val changeSet: TextChangeSet,
+    )
+
+    private fun replacementThenInsertionFixture(): ChangeSetFixture {
+        val source = decode("abcdefgh")
+        val target = decode("abXYZZfgh")
+        val changeSet = assertIs<LayoutContractResult.Success<TextChangeSet>>(
+            TextChangeSet.create(
+                source,
+                target,
+                listOf(
+                    TextChange(range(source, 2, 5), range(target, 2, 4)),
+                    TextChange(range(source, 5, 5), range(target, 4, 6)),
+                ),
+            ),
+        ).value
+        return ChangeSetFixture(source, target, changeSet)
+    }
+
+    private fun scalarsBetween(snapshot: TextSnapshot, range: TextRange): List<Int> {
+        val start = snapshot.textIndexToSource(range.start).value
+        val end = snapshot.textIndexToSource(range.endExclusive).value
+        return snapshot.scalars.subList(start, end)
     }
 
     private fun decode(value: String): TextSnapshot {

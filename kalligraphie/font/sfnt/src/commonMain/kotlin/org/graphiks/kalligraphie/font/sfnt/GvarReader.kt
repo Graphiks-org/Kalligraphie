@@ -54,7 +54,7 @@ public class GvarGlyphDeltas internal constructor(
  * vertical deltas. Values are additive adjustments in design units at the requested instance.
  */
 @org.graphiks.kalligraphie.api.KalligraphieInternalApi
-public data class GvarPhantomDeltas internal constructor(
+public data class GvarPhantomDeltas(
     /** Horizontal delta of the left side-bearing phantom point. */
     public val leftX: Double,
     /** Horizontal delta of the right side-bearing phantom point. */

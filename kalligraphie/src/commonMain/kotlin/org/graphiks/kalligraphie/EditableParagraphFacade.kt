@@ -234,8 +234,15 @@ public object EditableParagraphFacade {
         paragraphLayout: (ParagraphLayoutRequest, EditableLineMaterialization) -> ParagraphLayoutResult =
             ParagraphComposer::layout,
     ): ParagraphLayoutResult = try {
-        val paragraphRequest = prepareParagraphRequestBorrowing(request, backend) ?: return ParagraphLayoutResult.Cancelled()
-        paragraphLayout(paragraphRequest, request.materialization)
+        when (val prepared = prepareParagraphRequestBorrowing(
+            request,
+            backend,
+            EditorOperationContext.create(request.operationProfile, request.cancellationToken),
+        )) {
+            is ParagraphPreparation.Success -> paragraphLayout(prepared.request, request.materialization)
+            is ParagraphPreparation.Failure -> prepared.result
+            ParagraphPreparation.Cancelled -> ParagraphLayoutResult.Cancelled()
+        }
     } catch (error: IllegalArgumentException) {
         ParagraphLayoutResult.Failure(
             ParagraphLayoutError.InvalidInput(error.message ?: "Paragraph input is invalid."),

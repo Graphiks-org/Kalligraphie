@@ -240,6 +240,75 @@ class FlowCompositionContractsTest {
     }
 
     @Test
+    fun requestContinuationWithACommitmentAtAnInvalidRegionIndexThrowsIllegalArgumentException() {
+        val fixture = requestContinuationFixture()
+        val commitment = FlowFragmentationCommitment(
+            regionIndex = 3,
+            regionIdentity = FlowRegionIdentity.create(),
+            remainingLineCount = 1,
+        )
+
+        val exception = assertFailsWith<IllegalArgumentException> {
+            fixture.chain.createContinuation(
+                inputIdentity = fixture.inputIdentity,
+                request = fixture.request,
+                paragraphRange = fixture.text.range,
+                remainingSourceRange = fixture.text.range,
+                regionIndex = 3,
+                writingMode = WritingMode.HORIZONTAL_TB,
+                nextBlockOffset = 0f,
+                fragmentationCommitment = commitment,
+            )
+        }
+
+        assertEquals("A fragmentation commitment must belong to the continuation region.", exception.message)
+    }
+
+    @Test
+    fun requestContinuationAtAnInvalidRegionIndexWithoutACommitmentThrowsTheFactoryError() {
+        val fixture = requestContinuationFixture()
+
+        val exception = assertFailsWith<IllegalArgumentException> {
+            fixture.chain.createContinuation(
+                inputIdentity = fixture.inputIdentity,
+                request = fixture.request,
+                paragraphRange = fixture.text.range,
+                remainingSourceRange = fixture.text.range,
+                regionIndex = 3,
+                writingMode = WritingMode.HORIZONTAL_TB,
+                nextBlockOffset = 0f,
+            )
+        }
+
+        assertEquals("A continuation region must exist in the flow chain.", exception.message)
+    }
+
+    @Test
+    fun requestContinuationWithAMatchingCommitmentAtAValidRegionIndexSucceeds() {
+        val fixture = requestContinuationFixture()
+        val commitment = FlowFragmentationCommitment(
+            regionIndex = 0,
+            regionIdentity = fixture.chain.regions[0].identity,
+            remainingLineCount = 2,
+        )
+
+        val continuation = fixture.chain.createContinuation(
+            inputIdentity = fixture.inputIdentity,
+            request = fixture.request,
+            paragraphRange = fixture.text.range,
+            remainingSourceRange = fixture.text.range,
+            regionIndex = 0,
+            writingMode = WritingMode.HORIZONTAL_TB,
+            nextBlockOffset = 0f,
+            fragmentationCommitment = commitment,
+        )
+
+        assertEquals(0, continuation.regionIndex)
+        assertEquals(fixture.chain.regions[0].identity, continuation.regionIdentity)
+        assertEquals(commitment, continuation.fragmentationCommitment)
+    }
+
+    @Test
     fun invalidRegionRefinementLimitIsAttributedToRegionNonConvergence() {
         val region = region(FlowRegionResult.EndOfRegion, maximumRefinements = 0)
 
@@ -382,6 +451,102 @@ class FlowCompositionContractsTest {
             paragraph.selectionGeometry(firstStart.position, secondEnd.position),
         )
         assertSame(firstEnd, paragraph.hitTest(LayoutPoint(LayoutUnit(25f), LayoutUnit(20f))))
+    }
+
+    private class RequestContinuationFixture(
+        val chain: FlowChain,
+        val text: TextSnapshot,
+        val inputIdentity: FlowCompositionInputIdentity,
+        val request: ParagraphLayoutRequest,
+    )
+
+    private fun requestContinuationFixture(): RequestContinuationFixture {
+        val text = text("abc")
+        val chain = FlowChain(listOf(region(FlowRegionResult.EndOfRegion)))
+        val inputIdentity = FlowCompositionInputIdentity(text.version, TypographyVersion.create())
+        val unicodeData = UnicodeDataIdentity("17.0", "flow-test", "1")
+        val analysis = UnicodeAnalysis(
+            range = text.range,
+            unicodeData = unicodeData,
+            graphemeClusters = listOf(text.range),
+            scriptLanguageRuns = listOf(ScriptLanguageRun(text.range, "Latn", "en")),
+            logicalBidiRuns = listOf(BidiRun(text.range, 0)),
+            visualBidiRuns = listOf(BidiRun(text.range, 0)),
+        )
+        val lineBreaks = LineBreakAnalysis(text.range, unicodeData, listOf(text.range), emptyList())
+        val faceId = FontFaceId(FontSourceId.Opaque("flow-test", "1", "face"), 0)
+        val generation = FontCatalogGeneration("flow-test-catalog")
+        val face = FontFaceRecord(
+            id = faceId,
+            metadata = FontFaceMetadata("Test", "Regular", unitsPerEm = 1_000, glyphCount = 1),
+            capabilities = FontFaceCapabilities(characterMapping = true, shaping = true, outline = true),
+        )
+        val catalog = object : FontCatalogSnapshot {
+            override val generation: FontCatalogGeneration = generation
+            override val faces: List<FontFaceRecord> = listOf(face)
+
+            override fun openAssetResolver(): FontOperationResult<FontAssetResolverHandle> = error("Not used")
+
+            override fun resolveFace(
+                faceId: FontFaceId,
+                requirements: FontAccessRequirementsSnapshot,
+            ): FontOperationResult<FontFace> = error("Not used")
+        }
+        val policy = FontResolutionPolicySnapshot(
+            generation = generation,
+            policyId = "flow-test-policy",
+            version = "1",
+            candidates = listOf(FontResolutionCandidate(faceId)),
+            lastResortFace = faceId,
+        )
+        val featurePolicy = ShapingFeaturePolicy(
+            policyId = "flow-test-features",
+            version = "1",
+            application = ShapingFeaturePolicyApplication.PINNED_BACKEND_DEFAULTS,
+        )
+        val backend = object : ShapingBackend {
+            override val identity: ShapingBackendIdentity = ShapingBackendIdentity(
+                semantic = ShapingSemanticIdentity(
+                    backendId = "flow-test",
+                    engineId = "flow-test-engine",
+                    engineVersion = "1",
+                    shaperId = "flow-test-shaper",
+                    featurePolicy = featurePolicy,
+                    configurationFingerprint = "flow-test-config",
+                ),
+                provenance = ShapingDistributionProvenance(
+                    operatingSystem = "test-os",
+                    architecture = "test-architecture",
+                    artifactId = "artifact",
+                    artifactSha256 = "0".repeat(64),
+                    sourceProject = "test-source",
+                    sourceRevision = "source",
+                    buildChainIdentity = "test-build-chain",
+                ),
+            )
+
+            override fun shape(request: ShapingRequest): FontOperationResult<ShapedGlyphRun> = error("Not used")
+        }
+        val request = ParagraphLayoutRequest(
+            snapshot = text,
+            sourceRange = text.range,
+            unicodeAnalysis = analysis,
+            lineBreakAnalysis = lineBreaks,
+            constraints = HorizontalParagraphConstraints(
+                region = LayoutRect(LayoutUnit(0f), LayoutUnit(0f), LayoutUnit(100f), LayoutUnit(60f)),
+                lineMetrics = LineVerticalMetrics(LayoutUnit(2f), LayoutUnit(1f)),
+            ),
+            baseDirection = BaseDirection.LEFT_TO_RIGHT,
+            language = "en",
+            featurePolicy = featurePolicy,
+            fontCatalog = catalog,
+            resolutionPolicy = policy,
+            fontInstanceDescriptor = FontInstanceDescriptor(LayoutUnit(12f)),
+            shapingBackend = backend,
+            materializationIdentity = ParagraphMaterializationIdentity.LayoutOnly,
+            operationProfile = EditorOperationProfile.unbounded,
+        )
+        return RequestContinuationFixture(chain, text, inputIdentity, request)
     }
 
     private fun region(

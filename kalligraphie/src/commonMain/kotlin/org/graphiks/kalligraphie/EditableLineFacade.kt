@@ -2,6 +2,7 @@
 
 package org.graphiks.kalligraphie
 
+import org.graphiks.kalligraphie.api.immutableListSnapshot
 import org.graphiks.kalligraphie.api.BaseDirection
 import org.graphiks.kalligraphie.api.CancellationToken
 import org.graphiks.kalligraphie.api.EditableLineDiagnostic
@@ -94,7 +95,7 @@ public class EditableLineFacadeRequest(
     public val operationProfile: EditorOperationProfile = EditorOperationProfile.unbounded,
 ) {
     /** Immutable OpenType feature overrides applied in deterministic caller order. */
-    public val features: List<OpenTypeFeature> = features.toList()
+    public val features: List<OpenTypeFeature> = features.toList().immutableListSnapshot()
 
     init {
         require(language.isNotBlank()) { "Language must not be blank." }

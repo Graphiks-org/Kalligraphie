@@ -502,6 +502,106 @@ class CmapReaderTest {
         ).value
         assertEquals(listOf(1, 6, 0), macBatch.toList())
     }
+
+    // Characterization tests for the metadata-first subtable-selection refactor. They pin the
+    // existing selection/validation behavior and must pass both before and after the refactor.
+
+    @Test
+    fun malformedLosingCandidateStillFailsSelection() {
+        // A valid high-priority (3,10) format-12 record and a lower-priority (3,1) format-4 record.
+        // The format-4 record loses on priority, but a malformed one must still fail the whole
+        // selection: candidate validation is not skipped for records that would lose.
+        val validWinner = format12Subtable(startCharCode = 0x41, endCharCode = 0x41, startGlyphId = 5, platformId = 3, encodingId = 10)
+        val validLoser = format4Subtable(delta = 100, platformId = 3, encodingId = 1)
+        val malformedLoser = CmapSubtable(
+            platformId = 3,
+            encodingId = 1,
+            bytes = ByteArray(8).also {
+                it.writeUInt16(0, 4) // format 4
+                it.writeUInt16(2, 8) // declared length 8 < the format-4 minimum of 16
+            },
+        )
+
+        // Control: with a well-formed lower-priority record the high-priority winner is selected.
+        val withValidLoser = CmapReader.resolveGlyphId(cmapTable(validWinner, validLoser), 0x41)
+        assertEquals(5, assertIs<FontOperationResult.Success<GlyphLookupResult>>(withValidLoser).value.glyphId.value)
+
+        // The malformed lower-priority candidate still fails the entire selection.
+        val withMalformedLoser = CmapReader.resolveGlyphId(cmapTable(validWinner, malformedLoser), 0x41)
+        val failure = assertIs<FontOperationResult.Failure>(withMalformedLoser)
+        assertIs<FontError.InvalidFontData>(failure.error)
+        assertEquals(FontDiagnosticLocation.Table("cmap"), failure.error.location)
+    }
+
+    @Test
+    fun duplicateRecordsSharingAnOffsetPreservePriorityAndFirstWins() {
+        // One format-4 subtable mapping U+F041 -> glyph 3, referenced by two directory records that
+        // share its offset: a Microsoft Symbol record (3,0; priority 8, symbol fallback) and a Unicode
+        // record (3,1; priority 4). Priority must select the Unicode record.
+        val subtable = format4Subtable(delta = 3 - 0xF041, startCode = 0xF041, endCode = 0xF041).bytes
+        val headerSize = 4 + 2 * 8
+        val subtableOffset = headerSize
+        val shared = buildCmap(headerSize + subtable.size, numTables = 2) {
+            writeUInt16(4, 3); writeUInt16(6, 0); writeUInt32(8, subtableOffset)
+            writeUInt16(12, 3); writeUInt16(14, 1); writeUInt32(16, subtableOffset)
+            subtable.copyInto(this, subtableOffset)
+        }
+
+        // The Unicode record (priority 4) beats the Symbol record (priority 8): U+F041 resolves to
+        // glyph 3, but the Latin-1 fallback that only the Symbol record would apply is absent.
+        assertEquals(3, assertIs<FontOperationResult.Success<GlyphLookupResult>>(CmapReader.resolveGlyphId(shared, 0xF041)).value.glyphId.value)
+        assertEquals(0, assertIs<FontOperationResult.Success<GlyphLookupResult>>(CmapReader.resolveGlyphId(shared, 0x41)).value.glyphId.value)
+
+        // Exact duplicates (same priority, same offset) keep first-wins: a duplicated record leaves
+        // the resolution unchanged.
+        val single = cmapTable(format4Subtable(delta = 3 - 0xF041, platformId = 3, encodingId = 1, startCode = 0xF041, endCode = 0xF041))
+        val singleGlyph = assertIs<FontOperationResult.Success<GlyphLookupResult>>(CmapReader.resolveGlyphId(single, 0xF041)).value.glyphId.value
+        val dupHeader = 4 + 2 * 8
+        val dupOffset = dupHeader
+        val duplicated = buildCmap(dupHeader + subtable.size, numTables = 2) {
+            writeUInt16(4, 3); writeUInt16(6, 1); writeUInt32(8, dupOffset)
+            writeUInt16(12, 3); writeUInt16(14, 1); writeUInt32(16, dupOffset)
+            subtable.copyInto(this, dupOffset)
+        }
+        assertEquals(singleGlyph, assertIs<FontOperationResult.Success<GlyphLookupResult>>(CmapReader.resolveGlyphId(duplicated, 0xF041)).value.glyphId.value)
+    }
+
+    @Test
+    fun format14VariationRecordsPreserveLowestOffsetAndDuplicateOffsetBehavior() {
+        // Two format-14 (0,5) records at distinct offsets: the lowest offset must win.
+        val lowestWins = cmapTable(
+            format4SubtableWithRangeOffset(startCode = 0x2764, endCode = 0x2764, glyphId = 5),
+            format14Subtable(variationSelector = 0xFE0F, baseCodePoint = 0x2764, glyphId = 6),
+            format14Subtable(variationSelector = 0xFE0F, baseCodePoint = 0x2764, glyphId = 9),
+        )
+        val lookup = assertIs<FontOperationResult.Success<UnicodeCmapLookup>>(CmapReader.readUnicodeCmap(lowestWins, numGlyphs = 10)).value
+        assertEquals(6, assertIs<FontOperationResult.Success<GlyphLookupResult>>(lookup.resolveGlyphId(0x2764, 0xFE0F)).value.glyphId.value)
+
+        // Two format-14 records sharing one offset keep first-wins and resolve deterministically.
+        val base = format4SubtableWithRangeOffset(startCode = 0x2764, endCode = 0x2764, glyphId = 5).bytes
+        val fmt14 = format14Subtable(variationSelector = 0xFE0F, baseCodePoint = 0x2764, glyphId = 6).bytes
+        val headerSize = 4 + 3 * 8
+        val baseOffset = headerSize
+        val fmt14Offset = baseOffset + base.size
+        val duplicated = buildCmap(fmt14Offset + fmt14.size, numTables = 3) {
+            writeUInt16(4, 3); writeUInt16(6, 1); writeUInt32(8, baseOffset)
+            writeUInt16(12, 0); writeUInt16(14, 5); writeUInt32(16, fmt14Offset)
+            writeUInt16(20, 0); writeUInt16(22, 5); writeUInt32(24, fmt14Offset)
+            base.copyInto(this, baseOffset)
+            fmt14.copyInto(this, fmt14Offset)
+        }
+        val dupLookup = assertIs<FontOperationResult.Success<UnicodeCmapLookup>>(CmapReader.readUnicodeCmap(duplicated, numGlyphs = 10)).value
+        assertEquals(6, assertIs<FontOperationResult.Success<GlyphLookupResult>>(dupLookup.resolveGlyphId(0x2764, 0xFE0F)).value.glyphId.value)
+    }
+}
+
+/** Builds a cmap with an explicit directory so several encoding records can share one subtable offset. */
+private fun buildCmap(totalSize: Int, numTables: Int, fill: ByteArray.() -> Unit): ByteArray {
+    val bytes = ByteArray(totalSize)
+    bytes.writeUInt16(0, 0)
+    bytes.writeUInt16(2, numTables)
+    bytes.fill()
+    return bytes
 }
 
 private fun format4SubtableWithSentinelRangeOffset(

@@ -9,13 +9,14 @@ import kotlin.math.roundToInt
  *
  * `commonMain` must never reference a native binding type directly: the kffi HarfBuzz surface stays
  * behind an `expect`/`actual` boundary so the adapter compiles for every target of this module.
- * Each platform supplies exactly one binding; the JVM and Android source sets own real bindings
- * (`jvmMain`, `androidMain`), while iOS still reports the typed graceful-degradation failure
- * (`font.shaping-native-platform-unsupported`) because the kffi HarfBuzz binding publishes no
- * Kotlin/Native target yet.
+ * Each platform supplies exactly one binding, and every target of this module owns a real binding
+ * (`jvmMain`, `androidMain`, `iosMain`, `webMain`). The typed graceful-degradation failure
+ * (`font.shaping-native-platform-unsupported`) is reported only where a binding cannot be opened:
+ * for example on web before the runtime has been awaited through [initializeShapingRuntime], which
+ * surfaces the same failure an unloadable native library would report on the other targets.
  *
  * No native handle, library type or platform dependency crosses this interface. Implementations
- * live in the platform source sets (`jvmMain`, `androidMain`, `iosMain`).
+ * live in the platform source sets (`jvmMain`, `androidMain`, `iosMain`, `webMain`).
  */
 internal interface HarfBuzzPlatformBinding {
     /** Distribution provenance reported by the loaded native library. */

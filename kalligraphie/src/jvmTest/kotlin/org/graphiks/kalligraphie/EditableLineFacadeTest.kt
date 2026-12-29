@@ -26,6 +26,7 @@ import org.graphiks.kalligraphie.api.GlyphProvenanceRole
 import org.graphiks.kalligraphie.api.LayoutUnit
 import org.graphiks.kalligraphie.api.LineVerticalMetrics
 import org.graphiks.kalligraphie.api.LineControlKind
+import org.graphiks.kalligraphie.api.OpenTypeFeature
 import org.graphiks.kalligraphie.api.OutlineProfile
 import org.graphiks.kalligraphie.api.ParagraphPositioningPolicy
 import org.graphiks.kalligraphie.api.TabStop
@@ -42,6 +43,7 @@ import org.graphiks.kalligraphie.api.SourceOffset
 import org.graphiks.kalligraphie.shaping.HarfBuzzShapingBackend
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -70,6 +72,40 @@ class EditableLineFacadeTest {
             assertEquals(GlyphId(36), glyph.shapedGlyph.glyphId)
             assertEquals(0f, glyph.origin.x.value)
             assertEquals(1_366f, glyph.advance.x.value)
+        } finally {
+            assertIs<FontOperationResult.Success<Unit>>(fixture.resolver.close())
+        }
+    }
+
+    @Test
+    fun facadeRequestFeaturesAreAnImmutableDefensiveSnapshot() {
+        val snapshot = Kalligraphie.decodeUtf16(
+            version = TextVersion.create(),
+            slices = listOf(TextSlice.Utf16("A".toCharArray())),
+        ).snapshot
+        val fixture = renderableFixture()
+        try {
+            val supplied = mutableListOf(OpenTypeFeature("kern", 1), OpenTypeFeature("liga", 0))
+            val request = EditableLineFacadeRequest(
+                snapshot = snapshot,
+                font = fixture.font,
+                baseDirection = BaseDirection.LEFT_TO_RIGHT,
+                language = "en",
+                featurePolicy = HarfBuzzShapingBackend.pinnedFeaturePolicy,
+                features = supplied,
+                verticalMetrics = LineVerticalMetrics(LayoutUnit(18f), LayoutUnit(6f)),
+                materialization = EditableLineMaterialization.LayoutOnly,
+            )
+
+            supplied.clear()
+
+            val expected = listOf(OpenTypeFeature("kern", 1), OpenTypeFeature("liga", 0))
+            assertEquals(expected, request.features)
+            assertFailsWith<UnsupportedOperationException> {
+                @Suppress("UNCHECKED_CAST")
+                (request.features as MutableList<OpenTypeFeature>).clear()
+            }
+            assertEquals(expected, request.features)
         } finally {
             assertIs<FontOperationResult.Success<Unit>>(fixture.resolver.close())
         }

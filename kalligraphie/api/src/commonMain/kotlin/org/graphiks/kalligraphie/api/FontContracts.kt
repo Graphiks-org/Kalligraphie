@@ -105,15 +105,17 @@ public interface FontFace {
     /**
      * Returns the read-only `STAT` surface for this face.
      *
-     * Three states are possible: a typed failure when the surface cannot be produced;
-     * `Success(null)` when the face has no usable `STAT` table or the implementation does not
-     * provide the surface; and `Success(table)` when a usable `STAT` table is present.
+     * Three states are possible: a typed failure when the face does not provide a portable `STAT`
+     * surface; `Success(null)` when a provided surface has no usable `STAT` table; and
+     * `Success(table)` when a usable `STAT` table is present. `Success(null)` never means that
+     * the surface itself is absent: lack of the surface is the typed failure.
      *
-     * The default body is a placeholder that returns `Success(null)`: portable `STAT` reading is
-     * not implemented yet, so `Success(null)` currently also means "not yet provided" rather than
-     * proving the face has no `STAT` table.
+     * The default body is an unsupported placeholder for faces that do not provide a `STAT`
+     * surface; it always fails with `font.unsupported-representation-profile`. Portable `STAT`
+     * reading is not implemented yet.
      */
-    public fun stat(): FontOperationResult<StatTable?> = FontOperationResult.Success(null)
+    public fun stat(): FontOperationResult<StatTable?> =
+        unsupportedContractOperation("This font face does not provide a STAT surface.")
 
     /**
      * Returns the horizontal kerning adjustment in design units for the glyph pair

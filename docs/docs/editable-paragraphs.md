@@ -1,11 +1,12 @@
 # Editable paragraphs
 
-Kalligraphie provides a JVM reference route for composing one immutable,
+Kalligraphie provides a portable route for composing one immutable,
 editable multiline paragraph. It extends the exact editable-line
 route described in [Font Management](font-management.md): the public
-`EditableParagraphFacade` owns the ICU and HarfBuzz work for one call, then
-returns portable, renderer-independent values. It does not retain a native
-handle, resolver, backend, renderer, or platform object.
+`EditableParagraphFacade` owns the portable Unicode analysis and HarfBuzz
+work for one call, then returns portable, renderer-independent values. It
+does not retain a native handle, resolver, backend, renderer, or platform
+object.
 
 ## Compose a paragraph
 
@@ -333,7 +334,7 @@ nearest valid caret with a deterministic tie-break.
 all requests, Kalligraphie preserves the complete source and relaxes rules in
 this deterministic order: `KEEP_WITH_NEXT`, `KEEP_TOGETHER`,
 `MIN_LINES_AT_END`, then `MIN_LINES_AT_START`. Every relaxation appears as a
-`FlowCompositionDiagnostic.FragmentationRelaxed`. The single-paragraph JVM
+`FlowCompositionDiagnostic.FragmentationRelaxed`. The single-paragraph
 facade has no following-paragraph relationship to prove, so a requested
 `keepWithNext` is reported through that same relaxation mechanism.
 
@@ -370,8 +371,8 @@ positions, carets, or fragmentation rules to meet a time budget.
 
 ## Scope and limits
 
-The executable facades are JVM reference APIs; the contracts and returned
-geometry remain portable and resource-free. Kalligraphie composes exactly
+The executable facades are portable commonMain APIs; the contracts and
+returned geometry remain portable and resource-free. Kalligraphie composes exactly
 inside application-supplied regions, but it does not create pages or own their
 global placement. It also owns no mutable document, viewport, scrolling,
 scheduler, renderer, or GPU API. See [Advanced Typography](advanced-typography.md)

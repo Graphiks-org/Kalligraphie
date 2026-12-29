@@ -474,7 +474,7 @@ public class ShapingRequest(
     /**
      * Explicit language tag forwarded to the shaping engine.
      *
-     * commonMain checks only basic tag syntax: non-empty alphanumeric subtags separated by
+     * commonMain checks only basic tag syntax: non-empty ASCII alphanumeric subtags separated by
      * single hyphens. It neither applies the BCP 47 registry nor canonicalizes casing,
      * aliases, or extensions.
      */
@@ -543,7 +543,7 @@ public class ShapingRequest(
         }
         require(!bot || itemRange.start == contextRange.start) { "BOT must identify the real context start." }
         require(!eot || itemRange.endExclusive == contextRange.endExclusive) { "EOT must identify the real context end." }
-        require(language.hasBasicLanguageTagSyntax()) { "Language must use non-empty alphanumeric subtags separated by single hyphens." }
+        require(language.hasBasicLanguageTagSyntax()) { "Language must use non-empty ASCII alphanumeric subtags separated by single hyphens." }
         require(bidiLevel in 0..126) { "BiDi level must be between 0 and 126." }
         require(direction.matches(bidiLevel)) { "Shaping direction must agree with the resolved BiDi level." }
         require(features.map(OpenTypeFeature::tag).distinct().size == features.size) {
@@ -1051,7 +1051,9 @@ private fun String.canonicalOpenTypeTag(): String {
 
 private fun String.hasBasicLanguageTagSyntax(): Boolean =
     isNotBlank() &&
-        all { character -> character.isLetterOrDigit() || character == '-' } &&
+        all { character ->
+            character in 'a'..'z' || character in 'A'..'Z' || character in '0'..'9' || character == '-'
+        } &&
         !startsWith('-') &&
         !endsWith('-') &&
         !contains("--")
