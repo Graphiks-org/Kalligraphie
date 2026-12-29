@@ -86,18 +86,20 @@ internal object CmapReader {
             is FontOperationResult.Cancelled -> return result
         }
 
+        // Materialize the winning subtable's bytes once; losing candidates were never copied.
+        val subtableBytes = subtable.copyBytes(cmapTable)
         val mapping = when (subtable.format) {
-            0 -> decodeFormat0(subtable.bytes, numGlyphs)
-            4 -> decodeFormat4(subtable.bytes, numGlyphs)
-            6 -> decodeFormat6(subtable.bytes, numGlyphs, macRoman = subtable.macRoman)
-            12 -> decodeFormat12(subtable.bytes, numGlyphs)
-            13 -> decodeFormat13(subtable.bytes, numGlyphs)
+            0 -> decodeFormat0(subtableBytes, numGlyphs)
+            4 -> decodeFormat4(subtableBytes, numGlyphs)
+            6 -> decodeFormat6(subtableBytes, numGlyphs, macRoman = subtable.macRoman)
+            12 -> decodeFormat12(subtableBytes, numGlyphs)
+            13 -> decodeFormat13(subtableBytes, numGlyphs)
             else -> failure(FontError.InvalidFontData("Unsupported cmap format ${subtable.format}.", CMAP_LOCATION))
         }
 
         val variationMapping = when (val selected = selectVariationSubtable(cmapTable)) {
             is FontOperationResult.Success -> selected.value?.let { variation ->
-                when (val decoded = decodeFormat14(variation.bytes, numGlyphs)) {
+                when (val decoded = decodeFormat14(variation.copyBytes(cmapTable), numGlyphs)) {
                     is FontOperationResult.Success -> decoded.value
                     is FontOperationResult.Failure -> return decoded
                     is FontOperationResult.Cancelled -> return decoded
@@ -175,7 +177,8 @@ internal object CmapReader {
                     offset += 8
                     return@repeat
                 }
-                val subtable = when (val result = subtableSlice(cmapTable, subtableOffset, format)) {
+                // Validate the candidate's range cheaply; the byte copy is deferred to the winner.
+                val range = when (val result = subtableRange(cmapTable, subtableOffset, format)) {
                     is FontOperationResult.Success -> result.value
                     is FontOperationResult.Failure -> return result
                     is FontOperationResult.Cancelled -> return result
@@ -184,7 +187,8 @@ internal object CmapReader {
                     priority,
                     subtableOffset,
                     format,
-                    subtable,
+                    range.first,
+                    range.second,
                     symbolFallback = platformId == 3 && encodingId == 0,
                 )
                 if (best == null || candidate < best) {
@@ -212,7 +216,7 @@ internal object CmapReader {
             return FontOperationResult.Success(best)
         }
         if (bestMacRomanOffset >= 0L) {
-            val subtable = when (val result = subtableSlice(cmapTable, bestMacRomanOffset, bestMacRomanFormat)) {
+            val range = when (val result = subtableRange(cmapTable, bestMacRomanOffset, bestMacRomanFormat)) {
                 is FontOperationResult.Success -> result.value
                 is FontOperationResult.Failure -> return result
                 is FontOperationResult.Cancelled -> return result
@@ -222,7 +226,8 @@ internal object CmapReader {
                     priority = bestMacRomanPriority,
                     offset = bestMacRomanOffset,
                     format = bestMacRomanFormat,
-                    bytes = subtable,
+                    start = range.first,
+                    end = range.second,
                     symbolFallback = false,
                     macRoman = true,
                 ),
@@ -270,12 +275,13 @@ internal object CmapReader {
                 val format = readUInt16(cmapTable, subtableOffsetInt)?.toInt()
                     ?: return failure(FontError.InvalidFontData("cmap subtable format is truncated.", CMAP_LOCATION))
                 if (format == 14) {
-                    val bytes = when (val result = subtableSlice(cmapTable, subtableOffset, format)) {
+                    // Validate the candidate's range cheaply; the byte copy is deferred to the winner.
+                    val range = when (val result = subtableRange(cmapTable, subtableOffset, format)) {
                         is FontOperationResult.Success -> result.value
                         is FontOperationResult.Failure -> return result
                         is FontOperationResult.Cancelled -> return result
                     }
-                    val candidate = SelectedSubtable(0, subtableOffset, format, bytes, symbolFallback = false)
+                    val candidate = SelectedSubtable(0, subtableOffset, format, range.first, range.second, symbolFallback = false)
                     if (selected == null || candidate.offset < selected.offset) selected = candidate
                 }
             }
@@ -307,11 +313,17 @@ internal object CmapReader {
             else -> false
         }
 
-    private fun subtableSlice(
+    /**
+     * Validates a candidate subtable's byte range without copying it, returning the half-open range
+     * `[start, end)` within [cmapTable]. Every bounds/length check and its order match the former
+     * copying slice exactly; only the `copyOfRange` is deferred until the winning candidate is known,
+     * so losing candidates are validated but never copied.
+     */
+    private fun subtableRange(
         cmapTable: ByteArray,
         subtableOffset: Long,
         format: Int,
-    ): FontOperationResult<ByteArray> {
+    ): FontOperationResult<Pair<Int, Int>> {
         val offset = checkedRangeEnd(subtableOffset, 2L, cmapTable.size)
             ?.let { subtableOffset.toInt() }
             ?: return rangeFailure("cmap subtable offset is out of bounds.", subtableOffset, 2L, cmapTable.size)
@@ -344,7 +356,7 @@ internal object CmapReader {
         }
         val end = checkedRangeEnd(subtableOffset, length, cmapTable.size)
             ?: return rangeFailure("cmap subtable range is out of bounds.", subtableOffset, length, cmapTable.size)
-        return FontOperationResult.Success(cmapTable.copyOfRange(offset, end))
+        return FontOperationResult.Success(offset to end)
     }
 
     private fun decodeFormat4(
@@ -725,7 +737,9 @@ internal object CmapReader {
         val priority: Int,
         val offset: Long,
         val format: Int,
-        val bytes: ByteArray,
+        /** Validated half-open byte range `[start, end)` of the subtable within the source cmap table. */
+        val start: Int,
+        val end: Int,
         /** True for the Microsoft Symbol record: Latin-1 characters are also looked up at U+F0xx. */
         val symbolFallback: Boolean,
         /** True for Macintosh Roman (platform 1, encoding 0) fallback subtables. */
@@ -733,6 +747,9 @@ internal object CmapReader {
     ) : Comparable<SelectedSubtable> {
         override fun compareTo(other: SelectedSubtable): Int =
             compareValuesBy(this, other, SelectedSubtable::priority, SelectedSubtable::offset)
+
+        /** Copies the validated subtable range out of [cmapTable]; invoked once, only for the winner. */
+        fun copyBytes(cmapTable: ByteArray): ByteArray = cmapTable.copyOfRange(start, end)
     }
 
 }
