@@ -517,8 +517,36 @@ internal data class TrueTypeFontInstance(
                             is FontOperationResult.Failure -> colorData
                             is FontOperationResult.Cancelled -> colorData
                         }
+                    } else if (profile.schemaVersion == 4 && svgRouteSupported) {
+                        // Schema 4 (StrokePath): SVG route only — no COLR reader accepts schema 4
+                        // (ColrV1Reader accepts 2..3, COLRv0 is schema 1..2 territory), so no COLR
+                        // table is read here; the SVG reader emits StrokePath for this profile.
+                        when (val svgData = readSvgOpenType(profile, renderVariant)) {
+                            is FontOperationResult.Success -> FontOperationResult.Success(
+                                SvgOpenTypeRenderAssetHandle(
+                                    faceId = faceId,
+                                    resourceLease = lease,
+                                    key = FontRenderAssetKey(
+                                        fontInstanceKey = key,
+                                        variant = renderVariant.key,
+                                        representationProfile = profile,
+                                        generation = resolver.generation,
+                                        variantSnapshot = renderVariant.takeUnless { it == FontRenderVariantSnapshot.default },
+                                    ),
+                                    profile = profile,
+                                    svgData = svgData.value,
+                                    glyphCount = parsedFont.metadata.glyphCount,
+                                    colorData = null,
+                                    paletteIndex = null,
+                                    foregroundColor = renderVariant.foregroundColor ?: GlyphColor(0, 0, 0),
+                                    paletteOverrides = renderVariant.cpalPaletteOverrides,
+                                ),
+                            )
+                            is FontOperationResult.Failure -> svgData
+                            is FontOperationResult.Cancelled -> svgData
+                        }
                     } else if (profile.schemaVersion != 1 && !(profile.schemaVersion in 2..3 && svgRouteSupported)) {
-                        failure(FontError.UnsupportedRepresentationProfile("Only paint-graph schema versions 1, 2, and 3 are supported by embedded routes.", FontDiagnosticLocation.FaceId(faceId)))
+                        failure(FontError.UnsupportedRepresentationProfile("Only paint-graph schema versions 1, 2, 3, and 4 (SVG route only) are supported by embedded routes.", FontDiagnosticLocation.FaceId(faceId)))
                     } else {
                         when (val colorData = if (paintGraphSupported) readColrCpalV0(profile) else null) {
                             is FontOperationResult.Failure -> colorData
@@ -709,7 +737,8 @@ internal data class TrueTypeFontInstance(
             is org.graphiks.kalligraphie.api.OutlineProfile ->
                 profile.schemaVersion == 1 && outlineRouteSupported
             is PaintGraphProfile -> (profile.schemaVersion == 1 && (paintGraphSupported || svgRouteSupported)) ||
-                (profile.schemaVersion in 2..3 && (colrV1Supported || svgRouteSupported))
+                (profile.schemaVersion in 2..3 && (colrV1Supported || svgRouteSupported)) ||
+                (profile.schemaVersion == 4 && svgRouteSupported)
             is BitmapProfile -> profile.schemaVersion == 2 && when (profile.strike.bitDepth) {
                 1, 2, 4, 8 -> bitmapRouteSupported || cbdtAlphaRouteSupported
                 32 -> cbdtCblcRouteSupported || sbixRouteSupported

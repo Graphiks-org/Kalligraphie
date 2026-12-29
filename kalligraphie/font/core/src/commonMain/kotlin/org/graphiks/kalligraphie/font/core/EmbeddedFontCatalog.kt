@@ -223,7 +223,7 @@ public class EmbeddedFontCatalog(
                         code = "font.unsupported-representation-profile",
                         severity = FontDiagnosticSeverity.ERROR,
                         location = FontDiagnosticLocation.Source,
-                        message = "Only LAYOUT_ONLY, schemaVersion=1 outlines, paint-graph schemaVersion=1 for COLR/CPAL version 0 or SVG-in-OpenType, paint-graph schemaVersion=2 or 3 for COLR version 1 or SVG-in-OpenType, and bitmap schemaVersion=2 EBLC/EBDT format 1, CBLC/CBDT formats 17 and 18, or sbix 'png ' profiles are supported.",
+                        message = "Only LAYOUT_ONLY, schemaVersion=1 outlines, paint-graph schemaVersion=1 for COLR/CPAL version 0 or SVG-in-OpenType, paint-graph schemaVersion=2 or 3 for COLR version 1 or SVG-in-OpenType, paint-graph schemaVersion=4 for SVG-in-OpenType only, and bitmap schemaVersion=2 EBLC/EBDT format 1, CBLC/CBDT formats 17 and 18, or sbix 'png ' profiles are supported.",
                     ),
                 ),
             )
@@ -245,7 +245,8 @@ public class EmbeddedFontCatalog(
                 schemaVersion == 1 && faceId in outlineRouteSupportedFaces
             is org.graphiks.kalligraphie.api.PaintGraphProfile ->
                 (schemaVersion == 1 && (faceId in paintGraphSupportedFaces || faceId in svgRouteSupportedFaces)) ||
-                    (schemaVersion in 2..3 && (faceId in colrV1SupportedFaces || faceId in svgRouteSupportedFaces))
+                    (schemaVersion in 2..3 && (faceId in colrV1SupportedFaces || faceId in svgRouteSupportedFaces)) ||
+                    (schemaVersion == 4 && faceId in svgRouteSupportedFaces)
             is org.graphiks.kalligraphie.api.BitmapProfile ->
                 schemaVersion == 2 && when (strike.bitDepth) {
                     1, 2, 4, 8 -> faceId in bitmapRouteSupportedFaces || faceId in cbdtAlphaRouteSupportedFaces
