@@ -62,7 +62,9 @@ public data class FontNamedInstance(
  * @property hheaLineGap line gap from `hhea` (plus `MVAR` `hlgp` delta) in design units (defaults to [lineGap]).
  * @property useTypoMetrics whether `OS/2` version >= 4 sets `USE_TYPO_METRICS` (bit 7) and provides `sTypo*` fields.
  * @property bounds font-wide bounding box from `head` (`xMin`, `yMin`, `xMax`, `yMax`) in design units.
- * @property avgCharWidth average character width from `OS/2.xAvgCharWidth` in design units.
+ * @property avgCharWidth average character width in design units: the arithmetic mean of the
+ * `hmtx` advance widths (glyphs past `numberOfHMetrics` reuse the last long metric's advance),
+ * falling back to the declared `OS/2.xAvgCharWidth` when the mean cannot be computed.
  * @property maxCharWidth maximum advance width from `hhea.advanceWidthMax` in design units.
  * @property strikeoutPosition strikeout offset from the baseline in design units (`OS/2` + `MVAR`, `0` if `OS/2` absent).
  * @property strikeoutThickness strikeout stroke thickness in design units (`OS/2` + `MVAR`, `0` if `OS/2` absent).

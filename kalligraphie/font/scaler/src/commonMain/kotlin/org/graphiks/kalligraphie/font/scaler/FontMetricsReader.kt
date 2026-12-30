@@ -20,6 +20,12 @@ import org.graphiks.kalligraphie.font.sfnt.variation.MvarValueTags
  * afterwards. A missing or too-short optional table falls back to its secondary source or to zero
  * rather than failing, matching the face-level metadata philosophy that an unparseable optional
  * table collapses instead of rejecting the whole face.
+ *
+ * `avgCharWidth` is the exception to the "read the declared field" rule: it is the arithmetic mean
+ * of the advance widths read from `hmtx` (glyphs past `numberOfHMetrics` reuse the last long
+ * metric's advance, per the `hmtx` layout), because founders notoriously fill `OS/2.xAvgCharWidth`
+ * incorrectly. The declared field only serves as a fallback when the mean cannot be computed
+ * (truncated or incoherent `hmtx`).
  */
 internal object FontMetricsReader {
     internal fun read(
@@ -31,6 +37,7 @@ internal object FontMetricsReader {
         val head = tableSlice(sourceBytes, parsedFont, "head")
         val os2 = tableSlice(sourceBytes, parsedFont, "OS/2")
         val hhea = tableSlice(sourceBytes, parsedFont, "hhea")
+        val hmtx = tableSlice(sourceBytes, parsedFont, "hmtx")
         val post = tableSlice(sourceBytes, parsedFont, "post")
 
         val hheaAsc = hhea?.takeIf { it.size >= HHEA_METRICS_END }?.let { readInt16(it, HHEA_ASCENDER_OFFSET) }
@@ -45,8 +52,10 @@ internal object FontMetricsReader {
         val typoLineGap = os2?.takeIf { it.size >= OS2_TYPO_END }?.let { readInt16(it, OS2_TYPO_LINE_GAP_OFFSET) }
         val useTypoMetrics = os2 != null && os2Version != null && os2Version >= 4 && os2.size >= OS2_TYPO_END &&
             (((readUInt16(os2, OS2_FS_SELECTION_OFFSET)?.toInt() ?: 0) and OS2_USE_TYPO_METRICS_MASK) != 0)
-        val avgCharWidth = os2?.takeIf { it.size >= OS2_AVG_CHAR_WIDTH_END }
+        val declaredAvgCharWidth = os2?.takeIf { it.size >= OS2_AVG_CHAR_WIDTH_END }
             ?.let { readInt16(it, OS2_AVG_CHAR_WIDTH_OFFSET) } ?: 0
+        val avgCharWidth = averageAdvanceWidth(hmtx, hhea, parsedFont.metadata.glyphCount)
+            ?: declaredAvgCharWidth.toFloat()
 
         val hasOs2Strikeout = os2 != null && os2.size >= OS2_STRIKEOUT_END
         val strikeoutSize = if (hasOs2Strikeout) readInt16(os2, OS2_STRIKEOUT_SIZE_OFFSET) ?: 0 else 0
@@ -97,7 +106,7 @@ internal object FontMetricsReader {
                 hheaLineGap = ((hheaGap ?: lineGap) + gapDelta).toFloat(),
                 useTypoMetrics = useTypoMetrics,
                 bounds = bounds,
-                avgCharWidth = avgCharWidth.toFloat(),
+                avgCharWidth = avgCharWidth,
                 maxCharWidth = maxCharWidth.toFloat(),
                 strikeoutPosition = effectiveStrikeoutPos,
                 strikeoutThickness = effectiveStrikeoutThick,
@@ -105,6 +114,33 @@ internal object FontMetricsReader {
                 hasStrikeoutMetrics = hasOs2Strikeout && effectiveStrikeoutThick > 0f,
             ),
         )
+    }
+
+    /**
+     * Arithmetic mean of the glyph advance widths read from `hmtx`: glyphs past
+     * `numberOfHMetrics` reuse the last long metric's advance, per the OpenType `hmtx` layout.
+     * Returns null when the mean cannot be computed (`hmtx`/`hhea` missing, `hmtx` too short for
+     * the declared glyph count, `numberOfHMetrics` null or zero, no glyph), so the caller falls
+     * back to the declared `OS/2.xAvgCharWidth`. The sum accumulates in a Long: large CJK faces
+     * (tens of thousands of glyphs at full u16 advances) overflow an Int sum.
+     */
+    private fun averageAdvanceWidth(hmtx: ByteArray?, hhea: ByteArray?, glyphCount: Int): Float? {
+        if (hmtx == null || hhea == null || glyphCount <= 0) return null
+        if (hhea.size < HHEA_NUMBER_OF_HMETRICS_END) return null
+        val numberOfHMetrics = readUInt16(hhea, HHEA_NUMBER_OF_HMETRICS_OFFSET)?.toInt() ?: return null
+        if (numberOfHMetrics <= 0) return null
+        val longMetrics = minOf(numberOfHMetrics, glyphCount)
+        val requiredBytes = 4 * longMetrics + 2 * (glyphCount - longMetrics)
+        if (hmtx.size < requiredBytes) return null
+        var sum = 0L
+        var lastAdvance = 0
+        for (g in 0 until longMetrics) {
+            val advance = readUInt16(hmtx, 4 * g)?.toInt() ?: return null
+            lastAdvance = advance
+            sum += advance
+        }
+        sum += lastAdvance.toLong() * (glyphCount - longMetrics)
+        return sum.toFloat() / glyphCount.toFloat()
     }
 
     private fun parseHeadBounds(head: ByteArray?): DesignBounds {
@@ -151,6 +187,8 @@ internal object FontMetricsReader {
     private const val HHEA_METRICS_END = 10
     private const val HHEA_ADVANCE_WIDTH_MAX_OFFSET = 10
     private const val HHEA_ADVANCE_WIDTH_MAX_END = 12
+    private const val HHEA_NUMBER_OF_HMETRICS_OFFSET = 34
+    private const val HHEA_NUMBER_OF_HMETRICS_END = 36
     private const val POST_UNDERLINE_POSITION_OFFSET = 8
     private const val POST_UNDERLINE_THICKNESS_OFFSET = 10
     private const val POST_UNDERLINE_END = 12

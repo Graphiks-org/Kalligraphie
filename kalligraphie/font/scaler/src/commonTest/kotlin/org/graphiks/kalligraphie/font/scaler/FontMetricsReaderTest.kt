@@ -27,6 +27,7 @@ class FontMetricsReaderTest {
             hheaDescender = -230,
             hheaLineGap = 40,
             hheaAdvanceWidthMax = 1240,
+            hmtxAdvances = intArrayOf(500, 700),
             os2AvgCharWidth = 580,
             os2StrikeoutSize = 55,
             os2StrikeoutPosition = 290,
@@ -54,7 +55,9 @@ class FontMetricsReaderTest {
         assertEquals(40f, metrics.hheaLineGap)
         assertTrue(metrics.useTypoMetrics)
         assertEquals(DesignBounds(-120, -250, 1100, 960), metrics.bounds)
-        assertEquals(580f, metrics.avgCharWidth)
+        // Moyenne arithmétique des avances hmtx ((500 + 700) / 2) : elle prime sur le champ
+        // OS/2 déclaré (580), volontairement différent ici.
+        assertEquals(600f, metrics.avgCharWidth)
         assertEquals(1240f, metrics.maxCharWidth)
         assertEquals(290f, metrics.strikeoutPosition)
         assertEquals(55f, metrics.strikeoutThickness)
@@ -74,6 +77,7 @@ class FontMetricsReaderTest {
             hheaDescender = -180,
             hheaLineGap = 20,
             hheaAdvanceWidthMax = 950,
+            hmtxAdvances = intArrayOf(400, 600),
             includeOs2 = false,
             includePost = false,
         )
@@ -92,7 +96,8 @@ class FontMetricsReaderTest {
         assertEquals(20f, metrics.hheaLineGap)
         assertFalse(metrics.useTypoMetrics)
         assertEquals(DesignBounds(-50, -200, 900, 800), metrics.bounds)
-        assertEquals(0f, metrics.avgCharWidth)
+        // La moyenne se calcule depuis hmtx même sans OS/2 : (400 + 600) / 2.
+        assertEquals(500f, metrics.avgCharWidth)
         assertEquals(950f, metrics.maxCharWidth)
         assertEquals(0f, metrics.strikeoutPosition)
         assertEquals(0f, metrics.strikeoutThickness)
@@ -194,6 +199,51 @@ class FontMetricsReaderTest {
         assertFalse(metrics.hasStrikeoutMetrics)
         assertEquals(DesignBounds(0, 0, 0, 0), metrics.bounds)
     }
+
+    @Test
+    fun fallsBackToDeclaredOs2AverageWhenHmtxIsTruncated() {
+        // Builder par défaut : hmtx de 4 octets alors que numGlyphs = 2 / numberOfHMetrics = 1
+        // exigent 6 — la moyenne ne peut pas être lue, le champ OS/2 déclaré sert de repli.
+        val bytes = metricsFont(os2AvgCharWidth = 580)
+        val parsed = assertIs<FontOperationResult.Success<ParsedTrueTypeFont>>(
+            SfntReader.readMetadata(FontSource(bytes, FontSourceProvenance("truncated-hmtx.ttf"))),
+        ).value
+        val metrics = assertIs<FontOperationResult.Success<FontMetrics>>(
+            FontMetricsReader.read(bytes, parsed, mvar = null, orderedAxes = emptyList()),
+        ).value
+
+        assertEquals(580f, metrics.avgCharWidth)
+    }
+
+    @Test
+    fun repeatsTheLastAdvanceBeyondNumberOfHMetrics() {
+        // numberOfHMetrics = 2 (deux long metrics) pour numGlyphs = 4 : les glyphes 2 et 3
+        // réutilisent la dernière avance (600) — moyenne (400 + 600 + 600 + 600) / 4 = 550.
+        val bytes = metricsFont(hmtxAdvances = intArrayOf(400, 600), numGlyphs = 4, os2AvgCharWidth = 500)
+        val parsed = assertIs<FontOperationResult.Success<ParsedTrueTypeFont>>(
+            SfntReader.readMetadata(FontSource(bytes, FontSourceProvenance("repeated-advance.ttf"))),
+        ).value
+        val metrics = assertIs<FontOperationResult.Success<FontMetrics>>(
+            FontMetricsReader.read(bytes, parsed, mvar = null, orderedAxes = emptyList()),
+        ).value
+
+        assertEquals(550f, metrics.avgCharWidth)
+    }
+
+    @Test
+    fun sumsAdvancesWithoutOverflowingOnLargeGlyphCounts() {
+        // 50 000 glyphes à 65 535 unités : la somme (3,2 milliards) dépasse Int.MAX_VALUE —
+        // le cumul doit se faire en Long pour que la moyenne reste 65 535.
+        val bytes = metricsFont(hmtxAdvances = intArrayOf(65535, 65535), numGlyphs = 50000, os2AvgCharWidth = 500)
+        val parsed = assertIs<FontOperationResult.Success<ParsedTrueTypeFont>>(
+            SfntReader.readMetadata(FontSource(bytes, FontSourceProvenance("large-glyph-count.ttf"))),
+        ).value
+        val metrics = assertIs<FontOperationResult.Success<FontMetrics>>(
+            FontMetricsReader.read(bytes, parsed, mvar = null, orderedAxes = emptyList()),
+        ).value
+
+        assertEquals(65535f, metrics.avgCharWidth)
+    }
 }
 
 private fun buildSingleAxisMvar(tagDeltas: List<Pair<String, Int>>): ByteArray {
@@ -253,6 +303,8 @@ private fun metricsFont(
     hheaDescender: Int = -200,
     hheaLineGap: Int = 0,
     hheaAdvanceWidthMax: Int = 1000,
+    hmtxAdvances: IntArray? = null,
+    numGlyphs: Int = 2,
     includeOs2: Boolean = true,
     os2Version: Int = 4,
     os2AvgCharWidth: Int = 500,
@@ -268,6 +320,9 @@ private fun metricsFont(
     postUnderlinePosition: Int = -100,
     postUnderlineThickness: Int = 50,
 ): ByteArray {
+    require(hmtxAdvances == null || numGlyphs >= hmtxAdvances.size) {
+        "numGlyphs must cover the declared long metrics"
+    }
     val head = ByteArray(54).also { b ->
         b.putU16(18, 1000)
         b.putU16(36, (if (invertedHeadBounds) 500 else headBounds.minX) and 0xFFFF)
@@ -280,9 +335,9 @@ private fun metricsFont(
         b.putU16(6, hheaDescender and 0xFFFF)
         b.putU16(8, hheaLineGap and 0xFFFF)
         b.putU16(10, hheaAdvanceWidthMax and 0xFFFF)
-        b.putU16(34, 1)
+        b.putU16(34, hmtxAdvances?.size ?: 1)
     }
-    val maxp = ByteArray(32).also { b -> b.putU32(0, 0x00010000); b.putU16(4, 2) }
+    val maxp = ByteArray(32).also { b -> b.putU32(0, 0x00010000); b.putU16(4, numGlyphs) }
     val fam = byteArrayOf(0, 'M'.code.toByte())
     val sty = byteArrayOf(0, 'R'.code.toByte())
     val name = ByteArray(34).also { b ->
@@ -291,13 +346,22 @@ private fun metricsFont(
         b.putU16(18, 3); b.putU16(20, 1); b.putU16(22, 0x0409); b.putU16(24, 2); b.putU16(26, 2); b.putU16(28, 2)
         fam.copyInto(b, 30); sty.copyInto(b, 32)
     }
+    val hmtx = if (hmtxAdvances == null) {
+        // Héritage : 4 octets, tronqué pour numGlyphs = 2 / numberOfHMetrics = 1 (6 requis) —
+        // exerce le repli sur le champ OS/2 déclaré.
+        byteArrayOf(0, 0, 0, 0)
+    } else {
+        ByteArray(4 * hmtxAdvances.size + 2 * (numGlyphs - hmtxAdvances.size)).also { b ->
+            for (i in hmtxAdvances.indices) b.putU16(4 * i, hmtxAdvances[i] and 0xFFFF)
+        }
+    }
     val tables = linkedMapOf(
         "head" to head,
         "hhea" to hhea,
         "maxp" to maxp,
         "name" to name,
         "cmap" to byteArrayOf(0, 0, 0, 0),
-        "hmtx" to byteArrayOf(0, 0, 0, 0),
+        "hmtx" to hmtx,
     )
     if (includeOs2) {
         tables["OS/2"] = ByteArray(96).also { b ->
