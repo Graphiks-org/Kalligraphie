@@ -49,6 +49,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   today, so no consumer can be affected.
 
 ### Added
+- `CoreTextFontRegistry.resolve(familyName, styleName, postScriptName)` resolves activated faces by
+  name against the registry and returns a `CoreTextFontResolution`: `Unique` (exactly one face),
+  `Ambiguous` (several candidates, in registry order) or `None`. Every provided, non-blank criterion
+  must match (AND semantics); the postScript name is the exact, case-sensitive per-face key, so a
+  bare family name commonly yields `Ambiguous` across the faces of the family. Resolution reads only
+  registry descriptors — it never reads font bytes and never creates a platform font handle.
 - `FontFace.tableTags()` returns the tags of the table directory of a face, as written in the font
   (trailing space included), for SFNT fonts and WOFF/WOFF2 containers; empty for any other face.
   The Apple CoreText face forwards it. Source-compatible: a default is provided.

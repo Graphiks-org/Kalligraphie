@@ -99,7 +99,9 @@ public class CoreTextSystemFontCatalogOptions(
  * resolvers and assets.
  *
  * The provider captures bytes for the registered files; it never matches by
- * family name and never creates a platform font handle. A registered file that
+ * family name and never creates a platform font handle. Name-based lookups that
+ * read only registry descriptors (without capturing bytes or creating a handle)
+ * are available separately through [CoreTextFontRegistry.resolve]. A registered file that
  * is missing, unreadable or exceeds a bound contributes a bounded diagnostic and
  * is skipped; cancellation publishes no partial catalogue.
  */
