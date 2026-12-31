@@ -49,6 +49,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   today, so no consumer can be affected.
 
 ### Added
+- `CoreTextFontRegistry.openResolvedFace(familyName, styleName, postScriptName, faceIndex, requirements)`
+  resolves an activated font by name and opens it for rendering in one call, returning a
+  `FontOperationResult<ResolvedSystemFace>` that bundles the matched `descriptor`, the captured
+  portable `source` bytes and the opened `face`. `None` fails with `font.coretext.no-match`,
+  `Ambiguous` with `font.coretext.ambiguous-match`, and a missing or unreadable registered file with
+  `font.coretext.registered-file-missing` / `font.coretext.registered-file-unreadable`. No platform
+  font handle is created: the face is parsed from the captured bytes. `faceIndex` (default 0) selects
+  the face within a TrueType collection.
 - `CoreTextFontRegistry.resolve(familyName, styleName, postScriptName)` resolves activated faces by
   name against the registry and returns a `CoreTextFontResolution`: `Unique` (exactly one face),
   `Ambiguous` (several candidates, in registry order) or `None`. Every provided, non-blank criterion
