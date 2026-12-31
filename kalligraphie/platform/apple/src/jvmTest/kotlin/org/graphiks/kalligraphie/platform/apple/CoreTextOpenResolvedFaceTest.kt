@@ -47,8 +47,8 @@ class CoreTextOpenResolvedFaceTest {
         assertEquals("LiberationSans-Regular", success.value.descriptor.postScriptName)
         assertEquals("Liberation Sans", success.value.face.metadata.familyName)
         assertEquals("Regular", success.value.face.metadata.styleName)
-        assertTrue(success.value.face.metadata.unitsPerEm > 0, "unitsPerEm doit être positif")
-        assertTrue(success.value.face.metadata.glyphCount > 0, "glyphCount doit être positif")
+        assertTrue(success.value.face.metadata.unitsPerEm > 0, "unitsPerEm must be positive")
+        assertTrue(success.value.face.metadata.glyphCount > 0, "glyphCount must be positive")
     }
 
     @Test
