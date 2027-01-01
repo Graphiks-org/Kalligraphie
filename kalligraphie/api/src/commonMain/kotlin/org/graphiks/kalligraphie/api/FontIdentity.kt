@@ -245,17 +245,20 @@ private object Sha256 {
     )
 
     fun digest(bytes: ByteArray): ByteArray {
-        val padded = pad(bytes)
+        val size = bytes.size
+        val bitLength = size.toLong() * 8L
+        val paddingLength = ((56 - ((size + 1) % 64)) + 64) % 64
+        val paddedSize = size + 1 + paddingLength + 8
         val hash = initialHash.copyOf()
         val schedule = IntArray(64)
         var offset = 0
-        while (offset < padded.size) {
+        while (offset < paddedSize) {
             for (index in 0 until 16) {
                 val base = offset + index * 4
-                schedule[index] = ((padded[base].toInt() and 0xFF) shl 24) or
-                    ((padded[base + 1].toInt() and 0xFF) shl 16) or
-                    ((padded[base + 2].toInt() and 0xFF) shl 8) or
-                    (padded[base + 3].toInt() and 0xFF)
+                schedule[index] = (paddedByte(bytes, base, size, bitLength, paddedSize) shl 24) or
+                    (paddedByte(bytes, base + 1, size, bitLength, paddedSize) shl 16) or
+                    (paddedByte(bytes, base + 2, size, bitLength, paddedSize) shl 8) or
+                    paddedByte(bytes, base + 3, size, bitLength, paddedSize)
             }
             for (index in 16 until 64) {
                 schedule[index] = schedule[index - 16] + smallSigma0(schedule[index - 15]) +
@@ -307,17 +310,18 @@ private object Sha256 {
         }
     }
 
-    private fun pad(bytes: ByteArray): ByteArray {
-        val bitLength = bytes.size.toLong() * 8L
-        val paddingLength = ((56 - ((bytes.size + 1) % 64)) + 64) % 64
-        val output = ByteArray(bytes.size + 1 + paddingLength + 8)
-        bytes.copyInto(output, endIndex = bytes.size)
-        output[bytes.size] = 0x80.toByte()
-        for (index in 0 until 8) {
-            output[output.size - 1 - index] = (bitLength ushr (index * 8)).toByte()
+    /**
+     * Byte at [index] in the padded message, computed on the fly so the digest never materializes the
+     * padded copy: the original bytes, then the 0x80 sentinel and zero padding, then the 8-byte
+     * big-endian bit length.
+     */
+    private fun paddedByte(bytes: ByteArray, index: Int, size: Int, bitLength: Long, paddedSize: Int): Int =
+        when {
+            index < size -> bytes[index].toInt() and 0xFF
+            index == size -> 0x80
+            index < paddedSize - 8 -> 0
+            else -> ((bitLength ushr ((paddedSize - 1 - index) * 8)) and 0xFF).toInt()
         }
-        return output
-    }
 
     private fun choose(x: Int, y: Int, z: Int): Int = (x and y) xor (x.inv() and z)
 
