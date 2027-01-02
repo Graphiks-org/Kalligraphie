@@ -8,6 +8,8 @@ import org.graphiks.kalligraphie.api.FontDiagnosticData
 import org.graphiks.kalligraphie.api.FontDiagnosticLocation
 import org.graphiks.kalligraphie.api.FontError
 import org.graphiks.kalligraphie.api.FontOperationResult
+import org.graphiks.kalligraphie.api.GlyphContour
+import org.graphiks.kalligraphie.api.GlyphOutlineCommand
 import org.graphiks.kalligraphie.api.GlyphOutlineIR
 import org.graphiks.kalligraphie.api.GlyphRepresentation
 import org.graphiks.kalligraphie.api.OutlineProfile
@@ -140,7 +142,8 @@ public object OutlineMaterializer {
                     glyphId = source.glyphId,
                     unitsPerEm = source.unitsPerEm,
                     bounds = source.bounds,
-                    contours = source.contours.map { contour -> contour.copy(commands = contour.commands.toList()) },
+                    contours = source.contours.filter { contour -> contour.hasDrawingSegment() }
+                        .map { contour -> contour.copy(commands = contour.commands.toList()) },
                     pointCount = source.pointCount,
                     components = source.components.toList(),
                     limits = profile.toGlyphOutlineLimits(),
@@ -162,6 +165,19 @@ public object OutlineMaterializer {
     private fun failure(error: FontError, diagnostics: List<FontDiagnostic> = listOf(error.toDiagnostic())): FontOperationResult.Failure =
         FontOperationResult.Failure(error, diagnostics.sortedDiagnostics())
 }
+
+/**
+ * Whether this contour draws anything: only a line or curve segment inks pixels. A bare
+ * MoveTo+Close (a single on-curve point, as found in some production fonts such as Helvetica)
+ * draws nothing, and native renderers (CoreText) omit such degenerate contours from the
+ * outlines they publish. The public outline omits them too so downstream paths match natively.
+ */
+private fun GlyphContour.hasDrawingSegment(): Boolean =
+    commands.any { command ->
+        command is GlyphOutlineCommand.LineTo ||
+            command is GlyphOutlineCommand.QuadraticTo ||
+            command is GlyphOutlineCommand.CubicTo
+    }
 
 private fun checkedAdd(left: Long, right: Long): Long? {
     if (right > 0L && left > Long.MAX_VALUE - right) return null

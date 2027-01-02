@@ -74,6 +74,51 @@ class OutlineMaterializerTest {
         assertEquals(DesignBounds(0, 0, 100, 100), materialized.bounds)
     }
 
+    @Test
+    fun omitsContoursThatDrawNoSegment() {
+        val outline = ScalerGlyphOutline(
+            glyphId = 3,
+            unitsPerEm = 2_048,
+            bounds = DesignBounds(0, 0, 100, 100),
+            contours = listOf(
+                GlyphContour(
+                    listOf(
+                        GlyphOutlineCommand.MoveTo(0, 0),
+                        GlyphOutlineCommand.LineTo(100, 0),
+                        GlyphOutlineCommand.LineTo(100, 100),
+                        GlyphOutlineCommand.Close,
+                    ),
+                ),
+                // A single on-curve point: a bare MoveTo+Close draws no segment. Native renderers
+                // (CoreText) omit such degenerate contours from the published outline, and so
+                // must the public representation so downstream paths match them bit for bit.
+                GlyphContour(
+                    listOf(
+                        GlyphOutlineCommand.MoveTo(50, 50),
+                        GlyphOutlineCommand.Close,
+                    ),
+                ),
+            ),
+            pointCount = 5,
+            components = emptyList(),
+        )
+        val profile = OutlineProfile(
+            maxBytes = 4_096,
+            maxContours = 8,
+            maxPoints = 256,
+            maxCompositeDepth = 4,
+            maxCompositeComponents = 16,
+        )
+
+        val result = OutlineMaterializer.materialize(outline, profile)
+
+        val materialized = assertIs<GlyphRepresentation.Outline>(
+            assertIs<FontOperationResult.Success<GlyphRepresentation>>(result).value,
+        ).outline
+        assertEquals(1, materialized.contours.size, "the degenerate MoveTo+Close contour must be omitted")
+        assertEquals(4, materialized.contours.single().commands.size)
+    }
+
     private fun squareOutline(): ScalerGlyphOutline = ScalerGlyphOutline(
         glyphId = 1,
         unitsPerEm = 1_000,
